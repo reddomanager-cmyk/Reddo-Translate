@@ -26,25 +26,28 @@ $('connectEngine').addEventListener('click',async()=>{
 });
 function openAccess(){ui.code.value=code;if(!ui.dialog.open)ui.dialog.showModal();ui.code.focus();}
 function stop(){clearTimeout(timer);version++;controller?.abort();controller=null;running=false;ui.translate.textContent='Translate →';}
-function reset(){stop();complete=false;ui.result.value='';ui.copy.disabled=true;ui.elapsed.textContent='';ui.status.textContent='Ready';notice('');}
+function reset(){stop();complete=false;ui.result.value='';ui.copy.disabled=true;ui.elapsed.textContent='';ui.elapsed.title='';ui.status.textContent='Ready';notice('');}
 function changed(){reset();ui.count.textContent=`${ui.source.value.length} / 8000`;preferences();updateQuick();if(ready&&engineConnected&&code&&ui.auto.checked&&ui.source.value.trim())timer=setTimeout(translate,AUTO_DELAY);}
 function updateQuick(){for(const el of ui.quick.children)el.classList.toggle('selected',el.dataset.id===ui.to.value);}
 function updateRunning(){ui.translate.textContent=running?'Cancel ×':'Translate →';}
 async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notice('Type or paste a message first.');return;}if(!ready){notice('The administrator has not configured the engine yet.');return;}if(!code){openAccess();return;}if(!engineConnected){notice('Connect your local engine first.');return;}
-  stop();const id=version;const thisController=new AbortController();controller=thisController;running=true;complete=false;ui.result.value='';ui.copy.disabled=true;ui.elapsed.textContent='';ui.status.textContent='Translating…';notice('');updateRunning();const start=performance.now();let first=null,done=false;
+  stop();const id=version;const thisController=new AbortController();controller=thisController;running=true;complete=false;ui.result.value='';ui.copy.disabled=true;ui.elapsed.textContent='';ui.elapsed.title='';ui.status.textContent='Translating…';notice('');updateRunning();const start=performance.now();let first=null,done=false,stats={};
   try{    const original=ui.source.value;
     const prep=await prepareLocal({kind:'translate',from:ui.from.value,to:ui.to.value,style:ui.style.value,profileId:$('profile').value||null},thisController.signal);
     if(id!==version)return;
-    const chatStyle=await import('/chat-style.mjs');
+    const authMs=performance.now()-start;
+    const chatStyle=await import('/chat-style.mjs?v=65');
     if(id!==version)return;
     const actualTo=prep.to||ui.to.value,actualFrom=ui.from.value;
+    const instant=chatStyle.fastChat(original,actualFrom,actualTo,prep.style||ui.style.value,!!$('profile').value);
+    if(instant!==null){ui.result.value=instant;complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready · Quick match';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,{},null,true);return;}
     const system=prep.system+chatStyle.localChatHints(original,actualFrom,actualTo);
     const response=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:prep.model,messages:[{role:'system',content:system},{role:'user',content:original}],stream:true,keep_alive:'30m',options:{temperature:0,num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:thisController.signal});
     if(!response.ok||!response.body)throw Error('Local engine error ('+response.status+'). Check Ollama and reconnect.');
     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
-    const line=raw=>{if(!raw.trim()||done)return;const data=JSON.parse(raw);if(data.error)throw Error('Ollama could not complete translation.');if(data.message?.content){if(first===null)first=performance.now()-start;ui.result.value+=data.message.content;ui.status.textContent='Receiving translation…';}if(data.done){if(data.done_reason==='length')throw Error('Translation reached its output limit. Try shorter text.');done=true;}};
+    const line=raw=>{if(!raw.trim()||done)return;const data=JSON.parse(raw);if(data.error)throw Error('Ollama could not complete translation.');if(data.message?.content){if(first===null)first=performance.now()-start;ui.result.value+=data.message.content;ui.status.textContent='Receiving translation…';}if(data.done){if(data.done_reason==='length')throw Error('Translation reached its output limit. Try shorter text.');stats=data;done=true;}};
     try{while(!done){const {value,done:ended}=await reader.read();if(id!==version)return;if(ended){buffer+=decoder.decode();if(buffer.trim())line(buffer);break;}buffer+=decoder.decode(value,{stream:true});let idx;while((idx=buffer.indexOf('\n'))>=0){line(buffer.slice(0,idx));buffer=buffer.slice(idx+1);}}}finally{await reader.cancel().catch(()=>{});}
-    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');const refined=chatStyle.preserveChatStyle(original,ui.result.value,actualFrom,actualTo);ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;
+    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');const refined=chatStyle.preserveChatStyle(original,ui.result.value,actualFrom,actualTo);ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,stats,first);
   }catch(e){if(id!==version)return;complete=false;ui.copy.disabled=true;ui.status.textContent=ui.result.value?'Incomplete result':'Not translated';notice(e.name==='AbortError'?'Translation canceled.':e.message||'Connection error.');}
   finally{if(id===version){running=false;controller=null;updateRunning();}}
 }

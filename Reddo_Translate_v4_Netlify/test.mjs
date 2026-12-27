@@ -40,7 +40,7 @@ test('sample analysis rejects short input and revoked worker before inference',a
 import {prepare} from './lib/prepare.mjs';
 const prepareReq=x=>new Request('https://example.com/api/prepare',{method:'POST',headers:{'X-Worker-Code':env.WORKER_CODE},body:JSON.stringify(x)});
 test('browser prepare never accepts source text or sample',async()=>{for(const x of [{kind:'translate',from:'en',to:'es-CO',style:'local',text:'private'},{kind:'analyze',sample:'private'}])assert.equal((await prepare(prepareReq(x),env,()=>assert.fail())).status,400);});
-test('browser prepare checks worker and quota every time',async()=>{for(const [status,expected] of [['denied',401],['limit',429],['ok',200]]){const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-CO-paisa',style:'local'}),env,async(url,o)=>{assert.match(url,/rpc\/reddo_access/);assert.equal(JSON.parse(o.body).p_consume,true);return Response.json([{...authRow,status}]);});assert.equal(r.status,expected);if(expected===200){const data=await r.json();assert.equal(data.model,'gemma3:4b');assert.match(data.system,/Quiubo/);}}});
+test('browser prepare checks worker and quota every time',async()=>{for(const [status,expected] of [['denied',401],['limit',429],['ok',200]]){const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-CO-paisa',style:'local'}),env,async(url,o)=>{assert.match(url,/rpc\/reddo_access/);assert.equal(JSON.parse(o.body).p_consume,true);return Response.json([{...authRow,status}]);});assert.equal(r.status,expected);if(expected===200){const data=await r.json();assert.equal(data.model,'gemma3:4b');assert.match(data.system,/quiubo/i);}}});
 test('browser prepare enforces profile ownership',async()=>{const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'natural',profileId:pid}),env,async(url,o)=>{if(url.includes('/rpc/'))return Response.json([authRow]);assert.match(url,new RegExp('worker_id=eq.'+worker.id));return Response.json([ru]);});const data=await r.json();assert.equal(r.status,200);assert.match(data.system,/quibo mor/);});
 test('browser prepare authorizes analysis without sample',async()=>{const r=await prepare(prepareReq({kind:'analyze'}),env,async()=>Response.json([authRow]));assert.equal(r.status,200);assert.match((await r.json()).system,/actual nationality/);});
 
@@ -61,13 +61,13 @@ test('expressive spelling instructions are included for every translation direct
  for(const [from,to] of [['en','es-CL'],['en','es-MX'],['es-AR','en'],['es-CL','es-AR']])for(const style of ['local','natural','literal']){
   const r=await prepare(prepareReq({kind:'translate',from,to,style}),env,async()=>Response.json([authRow]));
   assert.equal(r.status,200);const {system}=await r.json();
-  assert.match(system,/deliberately stretched letters must stay stretched/);assert.match(system,/Do not add affection absent from the source/);assert.match(system,to.startsWith('es-')?/heyyyy -> holaaaa/:/holaaaa -> heyyyy/);
+  assert.match(system,/Preserve expressive spelling/);assert.match(system,/Never add nicknames absent from the source/);assert.match(system,/repeated punctuation/);
  }
 });
 test('expressive fidelity follows personal and shared profile instructions',async()=>{
  for(const [profileId,p] of [[pid,ru],['company:'+company.id,company]]){
   const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'local',profileId}),env,async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([p]));
-  assert.equal(r.status,200);const {system}=await r.json();assert.ok(system.indexOf('Personal translation preferences')<system.indexOf('Preserve expressive spelling'));assert.match(system,/Never add amor or bebé to a greeting/);
+  assert.equal(r.status,200);const {system}=await r.json();assert.ok(system.indexOf('Personal translation preferences')<system.indexOf('Preserve expressive spelling'));assert.match(system,/Never add nicknames absent from the source/);
  }
 });
 
@@ -95,15 +95,40 @@ test('ordinary text, protected URLs and ambiguous counterparts are not blindly r
 });
 test('local context hints cover slang, abbreviation, repeated punctuation and ambiguity',()=>{
  const h=localChatHints('heyyyy bby, tight ass??? idk brb', 'en','es-CL');
- for(const v of [/heyyyy -> holaaaa/,/exact shorthand bby/,/firm buttocks/,/tacaño/,/idk=no sé/,/repeated punctuation/])assert.match(h,v);
+ for(const v of [/heyyyy -> holaaaa/,/exact shorthand bby/,/firm buttocks/,/tacaño/,/idk=I do not know/,/repeated punctuation/])assert.match(h,v);
  assert.doesNotMatch(localChatHints('https://example.com/bby','en','es-MX'),/exact shorthand/);
 });
 test('prepare includes resolved profile target and expressive fidelity without transmitting source',async()=>{
  const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'natural',profileId:'company:'+company.id}),env,async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([company]));
- const d=await r.json();assert.equal(d.to,'es-MX');assert.match(d.system,/Keep bby literally/);assert.match(d.system,/babeeee/);
+ const d=await r.json();assert.equal(d.to,'es-MX');assert.match(d.system,/keep bby exactly/);assert.match(d.system,/Preserve expressive spelling/);
 });
 test('informal contractions and reverse translation get context-sensitive reminders',()=>{
- assert.match(localChatHints('what u up to? gonna call ya','en','es-CL'),/wanna = want to/);
+ assert.match(localChatHints('what u up to? gonna call ya','en','es-CL'),/gonna=going to/);
  assert.match(localChatHints('tqm, ntp jajaja','es-MX','en'),/Spanish chat shorthand/);
  assert.doesNotMatch(localChatHints('tight ass','en','en-GB'),/trasero firme/);
+});
+
+import {fastChat,performanceLabel} from './public/chat-style.mjs';
+test('dynamic hints include actual abbreviations and exclude unrelated ones',()=>{
+ const h=localChatHints('nooooo hahaha wdym??','en','es-AR');assert.match(h,/wdym=what do you mean/);assert.doesNotMatch(h,/idk=|brb=/);assert.match(h,/repeated punctuation/);
+ assert.match(localChatHints('istg hmu wtv smh','en','es-MX'),/istg=I swear to God/);
+ assert.doesNotMatch(localChatHints('https://example.com/wdym','en','es-MX'),/wdym=/);
+ assert.match(preserveChatStyle('nooooo wdym??','nooooo wdym??','en','es-AR').notices.join(' '),/wdym/);
+});
+test('quick match only handles standalone known chat without a profile',()=>{
+ assert.equal(fastChat('wdym??','en','es-AR','local',false),'qué querés decir??');
+ assert.equal(fastChat('wdym?','en','es-CL','local',false),'qué querís decir?');
+ assert.equal(fastChat('BBY!','en','es-AR','local',false),'BBY!');
+ for(const s of ['bby wyd rn?','nooooo wdym??','what does wdym mean?','https://example.com/wdym','wdym'])assert.equal(fastChat(s,'en','es-AR','local',false),null);
+ assert.equal(fastChat('wdym?','en','es-AR','local',true),null);
+ assert.equal(fastChat('wdym?','auto','es-AR','local',false),null);
+ assert.equal(fastChat('wdym?','en','es-AR','literal',false),null);
+});
+test('timings distinguish network authorization from inference and report absent metrics',()=>{
+ assert.match(performanceLabel(250,{load_duration:20000000,prompt_eval_duration:800000000,eval_duration:650000000,prompt_eval_count:28,eval_count:8},1100),/Authorization: 0.25 s.*Prompt: 0.80 s.*Generation: 0.65 s.*Prompt tokens: 28/);
+ assert.match(performanceLabel(100,{},null,true),/Instant dictionary/);
+ assert.match(performanceLabel(100),/First output: n\/a/);
+});
+test('compact prepare preserves profile authorization, selected register and compact base',async()=>{
+ const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'local'}),env,async()=>Response.json([authRow]));const d=await r.json();assert.equal(d.style,'local');assert.ok(d.system.length<900);assert.match(d.system,/Preserve every clause/);assert.match(d.system,/tenés/);
 });

@@ -20,23 +20,54 @@ const nicknameBase=w=>stretchInfo(w)?.base??fold(w);
 const isEn=x=>x==='en'||x?.startsWith('en-');const isEs=x=>x?.startsWith('es-');
 function caseLike(value,source){if(source===source.toUpperCase())return value.toUpperCase();if(source===source.toLowerCase())return value.toLowerCase();return value[0].toUpperCase()+value.slice(1);}
 function elongate(value,extra){const m=value.match(/([aeiouáéíóú])([^aeiouáéíóú]*)$/iu);if(m&&m[2]&&/^[sn]$/iu.test(m[2]))return value.slice(0,m.index)+m[1].repeat(extra+1)+m[2];return value+value.slice(-1).repeat(extra);}
+// Only send the rules that match the current local message.
+const abbreviations={wdym:'what do you mean?',wyd:'what are you doing?',wya:'where are you?',hbu:'how about you?',wbu:'what about you?',rn:'right now',idk:'I do not know',idc:'I do not care',ikr:'I know, right?',imo:'in my opinion',imho:'in my humble opinion',tbh:'to be honest',btw:'by the way',brb:'be right back',omg:'oh my God',lmk:'let me know',nvm:'never mind',fr:'for real',ngl:'not gonna lie',ttyl:'talk to you later',asap:'as soon as possible',bc:'because',cuz:'because',tho:'though',thx:'thanks',ty:'thank you',ily:'I love you',ilysm:'I love you so much',lmao:'laughter',lmfao:'strong laughter',rofl:'strong laughter',lol:'laughter',hmu:'hit me up / message me',istg:'I swear to God',wtv:'whatever',smh:'shaking my head / disapproval',fyi:'for your information',wydm:'what do you mean?',wym:'what do you mean?',wth:'what the hell',wtf:'what the fuck',ofc:'of course',jk:'just kidding',jkjk:'just kidding',wru:'where are you?',omw:'on my way',np:'no problem',iykyk:'if you know, you know'};
+const contractions={u:'you',ur:'your or you are',ya:'you (when English slang)',wanna:'want to',gonna:'going to',gotta:'have to',kinda:'kind of',sorta:'sort of',dunno:'do not know',lemme:'let me',gimme:'give me',"ain't":'am/is/are not or has/have not'};
 export function localChatHints(source,from,to){
- const ws=words(source),lower=source.toLowerCase(),h=[];
- const stretched=ws.filter(w=>stretchInfo(w.word));
- if(stretched.length){h.push('This source has deliberately repeated letters. Preserve the emphasis on the corresponding translated word, not an unrelated word. '+(isEs(to)?'Examples: heyyyy -> holaaaa; babeeee -> bebeeee; nooooo -> nooooo.':isEn(to)?'Examples: holaaaa -> heyyyy; bebeeee -> babeeee; nooooo -> nooooo.':''));}
- if(ws.some(w=>fold(w.word)==='bby'))h.push('Keep the exact shorthand bby (including its case). Do not expand, translate or omit it.');
- if(isEn(from)||from==='auto'){
-  if(isEs(to)&&/\b(?:babe|baby)\b/i.test(source))h.push('Babe/baby used as a nickname means bebé or the profile equivalent, not an extra greeting. Literal infant references are not nicknames.');
-  if(isEs(to)&&/\btight[ -]ass\b/i.test(source))h.push('Interpret tight ass as a whole phrase: anatomical context means firm buttocks (trasero firme / culo firme depending on register); a tight-ass person may be uptight or stingy (estirado, tacaño). Never translate ass as disgust/asco. Preserve ambiguity when context is insufficient.');
-  if(isEs(to)&&/\b(?:idk|idc|ikr|imo|imho|tbh|btw|brb|rn|wyd|wya|hbu|wbu|omg|lmk|nvm|fr|ngl|ttyl|asap|bc|cuz|tho|thx|ty|ily|lmao|lmfao|rofl|lol)\b/i.test(lower))h.push('Interpret chat abbreviations by context, e.g. idk=no sé, brb=ya vuelvo, rn=ahora mismo, wyd=qué haces, hbu=y tú, tbh=la verdad, ngl=no te voy a mentir, lol=laughter. Preserve explicitly quoted abbreviations and bby.');
-  if(/\b(?:u|ur|r|ya|wanna|gonna|gotta|kinda|sorta|dunno|lemme|gimme|ain['’]?t)\b/i.test(lower))h.push('Read informal contractions and clipped chat words by meaning: u/ya = you, ur = your or you are, wanna = want to, gonna = going to, gotta = have to, lemme = let me, gimme = give me. Preserve the casual register without adding details. Interpret ya by context.');
-  if(/\b(?:hang out|hit me up|what are you up to|what u up to|up for|turn up|turn down|come over|give me a break|piece of cake|break a leg|hold on|get over it|you bet|my bad|no big deal|on my way|i got you|i feel you|i'm down|im down)\b/i.test(lower))h.push('Interpret idioms and phrasal verbs as a unit. Translate their contextual meaning, not individual words.');
+ const ws=words(source),keys=new Set(ws.map(w=>fold(w.word).replace(/’/g,"'"))),h=[];
+ const unprotected=ws.map(w=>w.word).join(' ');
+ if(ws.some(w=>stretchInfo(w.word)))h.push('Keep stretched emphasis: '+(isEs(to)?'heyyyy -> holaaaa; babeeee -> bebeeee.':isEn(to)?'holaaaa -> heyyyy.':'repeat corresponding letters.'));
+ if(keys.has('bby'))h.push('Keep exact shorthand bby.');
+ if((isEn(from)||from==='auto')&&isEs(to)){
+  if(ws.some(w=>['babe','baby'].includes(nicknameBase(w.word))))h.push('Babe nickname = bebé or profile equivalent; infant sense stays literal.');
+  if(/\btight[ -]ass\b/i.test(unprotected))h.push('tight ass: firm buttocks in anatomical context; tight-ass person may be estirado or tacaño. Never asco.');
+  const matches=[...keys].filter(k=>Object.hasOwn(abbreviations,k));
+  if(matches.length)h.push('Translate chat shorthand by meaning (not if explicitly quoted/literal): '+matches.map(k=>k+'='+abbreviations[k]).join('; ')+'. Spanish laughter = jajaja when appropriate.');
+  if(ws.some(w=>/^(?:ha){2,}h?$/i.test(w.word)))h.push('Render English laughter as jajaja with similar length, unless quoted.');
+  const clips=[...keys].filter(k=>Object.hasOwn(contractions,k));
+  if(clips.length)h.push('English chat: '+clips.map(k=>k+'='+contractions[k]).join('; ')+'.');
+  if(/\b(?:hang out|hit me up|what are you up to|what u up to|up for|turn up|turn down|come over|give me a break|piece of cake|break a leg|hold on|get over it|you bet|my bad|no big deal|on my way|i got you|i feel you|i'm down|im down)\b/i.test(unprotected))h.push('Translate idiom as a whole.');
  }
- if((isEs(from)||from==='auto')&&isEn(to)&&/\b(?:tqm|tmb|tb|ntp|xq|pq|xfa|xfi|q|k|bn|finde|jajaja+)\b/i.test(lower))h.push('Interpret Spanish chat shorthand and laughter in context (tqm, ntp, xq, pq, xfa, tmb, jajaja); use equivalent informal English rather than a literal spelling. Keep bby as written.');
- if(/[!?]{2,}|\.{3,}/.test(source))h.push('Preserve repeated punctuation, including multiple question/exclamation marks and ellipses.');
+ if((isEs(from)||from==='auto')&&isEn(to)&&/\b(?:tqm|tmb|tb|ntp|xq|pq|xfa|xfi|q|k|bn|finde|jajaja+)\b/i.test(unprotected))h.push('Interpret Spanish chat shorthand and laughter in context.');
+ if(/[!?]{2,}|\.{3,}/.test(source))h.push('Keep repeated punctuation.');
  const letters=source.match(/\p{L}/gu)||[];
- if(letters.length&&letters.every(c=>c===c.toLowerCase()))h.push('Source is lowercase chat: retain that informal casing where natural, except protected names and literals.');
- return h.length?'\nLocal source-specific fidelity reminders: '+h.join(' '):'';
+ if(letters.length&&letters.every(c=>c===c.toLowerCase()))h.push('Keep lowercase chat style.');
+ return h.length?'\n'+h.join(' '):'';
+}
+// An exact, unambiguous standalone message can skip inference, but only without a profile.
+// No substitutions inside sentences, no guesses in auto-detect, and no overrides of custom vocabulary.
+const plainReplies={idk:'no sé',idc:'no me importa',brb:'ya vuelvo',lmk:'avísame',np:'no hay problema',jk:'es broma',omw:'ya voy',fyi:'para que sepas',wdym:'qué quieres decir',wyd:'qué haces',wya:'dónde estás',bby:'bby'};
+const voseoReplies={wdym:'qué querés decir',wyd:'qué hacés',wya:'dónde estás',lmk:'avisame'};
+const chileReplies={wdym:'qué querís decir',wyd:'qué hacís',wya:'dónde estai'};
+export function fastChat(source,from,to,style,hasProfile){
+ if(hasProfile||!isEn(from)||!isEs(to)||style==='literal')return null;
+ const m=source.match(/^(idk|idc|brb|lmk|np|jk|omw|fyi|wdym|wyd|wya|bby)([!?]*)$/i);if(!m)return null;
+ const key=m[1].toLowerCase();
+ if(key==='bby')return source;
+ if(m[1]!==key)return null;
+ // These short abbreviations are ambiguous outside chat; enable only in local chat register.
+ if(style!=='local')return null;
+ const region=['es-AR','es-UY','es-CO-paisa','es-PY','es-GT','es-HN','es-SV','es-NI'].includes(to)?voseoReplies:to==='es-CL'?chileReplies:{};
+ let result=Object.hasOwn(region,key)?region[key]:plainReplies[key];
+ if(m[2].includes('?')&&!['wdym','wyd','wya','bby'].includes(key))return null;
+ if(['wdym','wyd','wya'].includes(key)&&!m[2].includes('?'))return null;
+ // Uppercase abbreviations often do not indicate emphasis; match ordinary chat style.
+ return result+m[2];
+}
+export function performanceLabel(authMs,stats={},firstMs=null,fast=false){
+ const secs=n=>Number.isFinite(n)?(n/1000).toFixed(2)+' s':'n/a';
+ const ns=k=>secs(Number.isFinite(stats[k])?stats[k]/1e6:NaN);
+ return 'Authorization: '+secs(authMs)+(fast?' | Instant dictionary (no model inference)':' | First output: '+secs(firstMs===null?NaN:firstMs)+' | Model load: '+ns('load_duration')+' | Prompt: '+ns('prompt_eval_duration')+' | Generation: '+ns('eval_duration')+' | Prompt tokens: '+(stats.prompt_eval_count??'n/a')+' | Output tokens: '+(stats.eval_count??'n/a'));
 }
 // Fix only a unique, recognized counterpart. Never blindly replace all words or add missing terms.
 export function preserveChatStyle(source,result,from,to){
@@ -62,6 +93,7 @@ export function preserveChatStyle(source,result,from,to){
   out=out.slice(0,t.at)+value+out.slice(t.at+t.word.length);
  }}
  if(isEn(from)&&isEs(to)&&/^(?:he+y+|h+i+|he+l+o+)[, !]*\s+(?:how|what)\b/i.test(source)&&!sourceNicks.length&&/^\s*(?:hola+|holi+|quiubo|quibo)[, !]*\s+(?:amor|mor|bebé|bebe|cariño)\b/iu.test(out))notices.push('Check greeting: an affectionate nickname may have been added.');
+ if(isEn(from)&&isEs(to)){const leftover=['wdym','wydm','wym','wyd','wya','idk','idc','brb','lmk','hmu','istg','wtv','smh','omw'].filter(k=>sw.some(w=>fold(w.word)===k)&&words(out).some(w=>fold(w.word)===k));if(leftover.length)notices.push('Check untranslated shorthand: '+leftover.join(', ')+'.');}
  const bbySource=sw.filter(w=>fold(w.word)==='bby').length;
  if(bbySource&&words(out).filter(w=>fold(w.word)==='bby').length!==bbySource)notices.push('Check shorthand: bby may not have been preserved.');
  const protectedSource=[...source.matchAll(protectedPattern)].map(m=>m[0]);
