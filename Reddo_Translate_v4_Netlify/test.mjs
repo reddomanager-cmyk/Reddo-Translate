@@ -56,3 +56,54 @@ test('worker profile list merges global and personal without exposing assignment
 test('worker cannot edit or delete company profile through personal API',async()=>{for(const action of ['update','delete']){const r=await profiles(profileReq({...company,id:'company:'+company.id,action}),env,async(url)=>{assert.match(url,/rpc/);return Response.json([authRow]);});assert.equal(r.status,400);}});
 test('prepare applies current shared profile and rejects disabled or foreign assignments',async()=>{for(const [p,expected] of [[company,200],[{...company,scope:'assigned',worker_ids:[worker.id]},200],[{...company,scope:'assigned',worker_ids:[outsider]},404],[{...company,scope:'disabled'},404]]){const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'literal',profileId:'company:'+company.id}),env,async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([p]));assert.equal(r.status,expected);if(expected===200){const d=await r.json();assert.match(d.system,/Spanish \(Mexico\)/);assert.match(d.system,/feminine/);assert.match(d.system,/avoid_expressions/);}}});
 test('suspended worker cannot list or use global profiles',async()=>{const mock=async(url)=>{assert.match(url,/rpc/);return Response.json([{status:'denied'}]);};assert.equal((await profiles(profileReq(null),env,mock)).status,401);assert.equal((await prepare(prepareReq({kind:'translate',from:'en',to:'es-MX',style:'local',profileId:'company:'+company.id}),env,mock)).status,401);});
+
+test('expressive spelling instructions are included for every translation direction and register',async()=>{
+ for(const [from,to] of [['en','es-CL'],['en','es-MX'],['es-AR','en'],['es-CL','es-AR']])for(const style of ['local','natural','literal']){
+  const r=await prepare(prepareReq({kind:'translate',from,to,style}),env,async()=>Response.json([authRow]));
+  assert.equal(r.status,200);const {system}=await r.json();
+  assert.match(system,/deliberately stretched letters must stay stretched/);assert.match(system,/Do not add affection absent from the source/);assert.match(system,to.startsWith('es-')?/heyyyy -> holaaaa/:/holaaaa -> heyyyy/);
+ }
+});
+test('expressive fidelity follows personal and shared profile instructions',async()=>{
+ for(const [profileId,p] of [[pid,ru],['company:'+company.id,company]]){
+  const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'local',profileId}),env,async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([p]));
+  assert.equal(r.status,200);const {system}=await r.json();assert.ok(system.indexOf('Personal translation preferences')<system.indexOf('Preserve expressive spelling'));assert.match(system,/Never add amor or bebé to a greeting/);
+ }
+});
+
+import {localChatHints,preserveChatStyle} from './public/chat-style.mjs';
+test('chat spelling preserves the emphasis of recognizable translated greetings',()=>{
+ assert.equal(preserveChatStyle('heyyyy how are ya?', 'Hola, ¿cómo estai?', 'en','es-CL').text,'holaaaa, ¿cómo estai?');
+ assert.equal(preserveChatStyle('HEYYYY!', 'Hola!', 'en','es-MX').text,'HOLAAAA!');
+ assert.equal(preserveChatStyle('holaaaa', 'Hey', 'es-AR','en').text,'heyyyy');
+ assert.equal(preserveChatStyle('nooooo', 'No', 'en','es-AR').text,'nooooo');
+ assert.equal(preserveChatStyle('heyyyy','holaaaa','en','es-AR').text,'holaaaa');
+});
+test('nicknames and shorthand retain intentional spelling without replacing unrelated words',()=>{
+ assert.equal(preserveChatStyle('babeeee','Amor','en','es-MX').text,'bebeeee');
+ assert.equal(preserveChatStyle('bby, how are you?','Bebé, ¿cómo estás?','en','es-MX').text,'bby, ¿cómo estás?');
+ assert.equal(preserveChatStyle('BBY!','bby!','en','es-AR').text,'BBY!');
+ assert.equal(preserveChatStyle('bby and babe','bebé y amor','en','es-MX').text,'bebé y amor');
+ assert.match(preserveChatStyle('bby and babe','bebé y amor','en','es-MX').notices.join(' '),/bby/);
+ assert.equal(preserveChatStyle('babe','amor','en','es-MX').text,'amor');
+});
+test('ordinary text, protected URLs and ambiguous counterparts are not blindly rewritten',()=>{
+ for(const [src,dst] of [['hey','Hola'],['heyyyy hello','hola hola'],['https://example.com/heyyyy','https://example.com/heyyyy'],['@heyyyy','@heyyyy'],['I have a tight ass','Tengo un trasero firme']])assert.equal(preserveChatStyle(src,dst,'en','es-MX').text,dst);
+ assert.match(preserveChatStyle('heyyyy how are ya?','Hola, amor, ¿cómo estai?','en','es-CL').notices.join(' '),/greeting/);
+ assert.match(preserveChatStyle('tight ass','apretado asco','en','es-MX').notices.join(' '),/idiomatic/);
+ assert.match(preserveChatStyle('in 10 minutes','en 20 minutos','en','es-AR').notices.join(' '),/numbers/);
+});
+test('local context hints cover slang, abbreviation, repeated punctuation and ambiguity',()=>{
+ const h=localChatHints('heyyyy bby, tight ass??? idk brb', 'en','es-CL');
+ for(const v of [/heyyyy -> holaaaa/,/exact shorthand bby/,/firm buttocks/,/tacaño/,/idk=no sé/,/repeated punctuation/])assert.match(h,v);
+ assert.doesNotMatch(localChatHints('https://example.com/bby','en','es-MX'),/exact shorthand/);
+});
+test('prepare includes resolved profile target and expressive fidelity without transmitting source',async()=>{
+ const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'natural',profileId:'company:'+company.id}),env,async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([company]));
+ const d=await r.json();assert.equal(d.to,'es-MX');assert.match(d.system,/Keep bby literally/);assert.match(d.system,/babeeee/);
+});
+test('informal contractions and reverse translation get context-sensitive reminders',()=>{
+ assert.match(localChatHints('what u up to? gonna call ya','en','es-CL'),/wanna = want to/);
+ assert.match(localChatHints('tqm, ntp jajaja','es-MX','en'),/Spanish chat shorthand/);
+ assert.doesNotMatch(localChatHints('tight ass','en','en-GB'),/trasero firme/);
+});
