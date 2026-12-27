@@ -236,3 +236,64 @@ test('V6.9 compact prompt explicitly separates thinking from missing and profile
  const s=buildCompactSystem({system:'legacy',compactSystem:'Translate only.',profilePrefs:{notes:'Use Mexican chat',glossary:'I miss you = te extraño'}},src,p,'en','es-MX');
  assert.match(s,/pensar en, not extrañar/);assert.match(s,/examples are not text to insert/);assert.doesNotMatch(s,/I miss you =/);
 });
+
+import {protectEmoji,semanticReview,needsQualityRetry,acceptQualityRetry} from './public/chat-style.mjs';
+test('V7 preserves exact trailing emoji graphemes, skin tones, flags, hearts and order',()=>{
+ for(const suffix of ['🥹❤️','👍🏽 🇲🇽','👩‍👩‍👧‍👦 ❤️','1️⃣ 2️⃣','🥹🥹']){
+  const src='thank you '+suffix;assert.deepEqual(protectEmoji(src,'gracias'),{text:'gracias '+suffix,notices:[]});
+  assert.deepEqual(protectEmoji(src,'gracias '+suffix),{text:'gracias '+suffix,notices:[]});
+ }
+ assert.equal(protectEmoji('thanks 🥹❤️','gracias 🥹').text,'gracias 🥹❤️');
+});
+test('V7 reviews ambiguous inline, added or reordered emojis rather than guessing',()=>{
+ for(const [a,b] of [['yes 🥹 but no','sí pero no'],['thanks','gracias ❤️'],['thanks ❤️🥹','gracias 🥹❤️'],['yes 🥹 then ❤️','sí 🥹 después']]){
+  const r=protectEmoji(a,b);assert.equal(r.text,b);assert.match(r.notices.join(),/emoji/);
+ }
+});
+test('V7 keeps stretched reactions and restores missing trailing emojis in chat',()=>{
+ const src="awwww that's so sweet of you 🥹❤️",p=normalizeChatInput(src,'en','es-MX','local');
+ assert.equal(p.prefix,'awwww ');assert.equal(p.text,"that's so sweet of you 🥹❤️");
+ const r=finishChatInput(src,'Qué lindo de tu parte',p,'en','es-MX');assert.equal(r.text,'awwww qué lindo de tu parte 🥹❤️');assert.deepEqual(r.notices,[]);
+});
+test('V7 protects negative reaction and vocative, flags lost you emphasis instead of guessing',()=>{
+ const src="nooooo bby i didn't forget about youuu",p=normalizeChatInput(src,'en','es-MX','local');assert.equal(p.prefix,'nooooo bby ');
+ const r=finishChatInput(src,'No me olvidé de ti',p,'en','es-MX');assert.equal(r.text,'nooooo bby no me olvidé de tiii');assert.deepEqual(r.notices,[]);
+ const q=finishChatInput(src,'no te olvidé',p,'en','es-MX');assert.match(q.notices.join(),/emphasis on you/);
+});
+test('V7 restores subject only in a matched unambiguous opening miss clause',()=>{
+ for(const [src,to,wrong,correct] of [
+  ["i missed you yesterday but i'm busy today",'es-MX','me extrañaste ayer, pero estoy ocupada hoy','te extrañé ayer, pero estoy ocupada hoy'],
+  ['I missed you last night','es-AR','Me extrañaste anoche','Te extrañé anoche'],
+  ['you missed me today','es-CL','te extrañé hoy','me extrañaste hoy'],
+  ['i missed you yesterday and i need you','es-VE','me extrañaste ayer y te necesito','te extrañé ayer y te necesito']]){
+  const r=finishChatInput(src,wrong,normalizeChatInput(src,'en',to,'local'),'en',to);assert.equal(r.text,correct);assert.deepEqual(r.notices,[]);
+ }
+});
+test('V7 detects other subject swaps in both directions without blind edits',()=>{
+ for(const [a,b,from,to] of [['I love you','Me amas','en','es-MX'],['you called me','te llamé','en','es-AR'],['te dije ayer','you told me yesterday','es-CL','en'],['I need you','me necesitas','en','es-VE'],['me extrañaste','I missed you','es-MX','en']])assert.match(semanticReview(a,b,from,to).join(),/reversed subject/);
+ assert.equal(semanticReview('I love you and you love me','te amo y me amas','en','es-MX').length,0);
+});
+test('V7 flags potential changes in negation, dates, counts, and miss tense',()=>{
+ for(const [a,b,pattern] of [['I never said that','dije eso',/negation/],['I called you yesterday','te llamé hoy',/time reference/],['2 and 2','2',/number counts/],['I missed you','te extraño',/past-to-present/],['I miss you','te extrañé',/present-to-past/]])assert.match(semanticReview(a,b,'en','es-MX').join(),pattern);
+ assert.deepEqual(semanticReview("I didn't call you yesterday",'no te llamé ayer','en','es-AR'),[]);
+});
+test('V7 retry runs for serious warnings and cannot accept unresolved or newly flagged results',()=>{
+ const a={text:'me amas',notices:['Check meaning: possible reversed subject/object (love).']};
+ assert.equal(needsQualityRetry(a.notices),true);assert.equal(needsQualityRetry(['Check punctuation: exclamation added.']),false);
+ assert.equal(acceptQualityRetry(a,{text:'te amo',notices:[]}),true);
+ assert.equal(acceptQualityRetry(a,{text:'me amas',notices:a.notices}),false);
+ assert.equal(acceptQualityRetry(a,{text:'te amo!',notices:['Check punctuation: exclamation added.']}),false);
+ assert.equal(acceptQualityRetry(a,{text:'',notices:[]}),false);
+});
+test('V7 does not automatically rewrite uncertain time or connector, quotations, or literal text',()=>{
+ for(const [src,out,style] of [['i missed you yesterday','me extrañaste hoy','local'],['i missed you but you called me','te extrañé y me llamaste','local'],['"i missed you"','me extrañaste','local'],['i missed you','me extrañaste','literal']]){
+  const r=finishChatInput(src,out,normalizeChatInput(src,'en','es-MX',style),'en','es-MX');assert.equal(r.text,out);
+ }
+});
+test('V7 validates regional equivalents in both directions across available Spanish dialects',()=>{
+ for(const dialect of Object.keys(languages).filter(x=>x.startsWith('es-'))){
+  assert.deepEqual(semanticReview('I called you yesterday','te llamé ayer','en',dialect),[]);
+  assert.deepEqual(semanticReview('no te llamé ayer',"I didn't call you yesterday",dialect,'en'),[]);
+  assert.match(semanticReview('I called you yesterday','me llamaste ayer','en',dialect).join(),/reversed subject/);
+ }
+});

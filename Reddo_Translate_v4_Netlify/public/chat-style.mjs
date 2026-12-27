@@ -9,7 +9,7 @@ function words(s){
 const stretchRx=/(\p{L})\1{2,}/giu;
 function stretchInfo(w){const runs=[...w.matchAll(stretchRx)];if(runs.length!==1)return null;const r=runs[0];return {base:fold(w.slice(0,r.index)+r[1]+w.slice(r.index+r[0].length)),extra:r[0].length-1};}
 const english={
- hey:['hola','holi'], hi:['hola','holi'], hello:['hola'], babe:['bebe','amor','cariño','mor','baby'], baby:['bebe','amor','cariño','mor','baby'],
+ you:['ti','vos','tu','usted'], hey:['hola','holi'], hi:['hola','holi'], hello:['hola'], babe:['bebe','amor','cariño','mor','baby'], baby:['bebe','amor','cariño','mor','baby'],
  no:['no'], yes:['si'], please:['favor','porfa'], thanks:['gracias'], sorry:['perdon','lo siento'], bye:['chau','chao','adios'], really:['neta','posta','serio'],
  wow:['wow','guau'], day:['dia'], night:['noche'], time:['tiempo','vez','rato'], much:['mucho','muchisimo'], so:['tan','tanto']
 };
@@ -97,7 +97,7 @@ export function preserveChatStyle(source,result,from,to){
   if(target.length!==1)continue;
   const t=target[0];if(stretchInfo(t.word))continue;
   // Avoid guessing at multiword phrases, proper names or non-final emphasis.
-  if(!/^[\p{L}]+$/u.test(t.word)||!/[aeiouyáéíóú]$/iu.test(t.word)&&!['no','yes','thanks','much','gracias','favor','amor','perdon','adios','tan'].includes(fold(t.word)))continue;
+  if(!/^[\p{L}]+$/u.test(t.word)||!/[aeiouyáéíóú]$/iu.test(t.word)&&!['no','yes','thanks','much','gracias','favor','amor','perdon','adios','tan','vos','usted'].includes(fold(t.word)))continue;
   let base=t.word;
   if(isEs(to)&&['babe','baby'].includes(st.base))base='bebe';
   const value=caseLike(elongate(base,st.extra),s.word);
@@ -134,9 +134,13 @@ export function normalizeChatInput(source,from,to,style){
   // Protect it independently of model punctuation; do not treat 'baby' as a vocative.
   const babe=text.match(/^(bab(e{3,}))([, ]+)(?=(?:i|you|u|we|he|she|they|what|how|where|when|why|are|did|do|can|could|will|would|have)\b)/i);
   if(babe){prefix=caseLike('beb'+'e'.repeat(babe[2].length),babe[1])+babe[3];text=text.slice(babe[0].length);}
+  // Preserve an explicit stretched reaction or negative + vocative opening.
+  const reaction=text.match(/^(aw{3,})([ ,!]+)(?=(?:that|you|u|i|we|it|so|how|what)\b)/i);
+  const negative=text.match(/^(no{3,})([ ,]+)(bby)([ ,]+)(?=(?:i|you|u|we)\b)/i);
+  if(!prefix&&(reaction||negative)){const m=reaction||negative;prefix=m[0];text=text.slice(m[0].length);}
   // Preserve a stretched interjection as chat spelling (not an identifier).
   const omg=text.match(/^(omg{3,})([ ,!]+)(?=no way\b|are (?:you|u)\b|really\b|what\b)/i);
-  if(omg){prefix=omg[1]+omg[2];text=text.slice(omg[0].length);}
+  if(!prefix&&omg){prefix=omg[1]+omg[2];text=text.slice(omg[0].length);}
  }
  // Expand common unambiguous chat shorthand, preserving punctuation around it.
  text=text.replace(/\bwyd\s+rn\b/gi,'what are you doing right now')
@@ -183,7 +187,73 @@ function restorePunctuation(source,result){
  for(let i=b.length-1;i>=0;i--){if(a[i][0].length>1&&b[i][0].length<a[i][0].length)out=out.slice(0,b[i].index)+a[i][0]+out.slice(b[i].index+b[i][0].length);}
  return out;
 }
+// V7: conservative local checks. A warning is not a proof of mistranslation.
+const emojiSegmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+const emojiRx=/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u;
+function emojiParts(value){return [...emojiSegmenter.segment(value)].filter(x=>emojiRx.test(x.segment)).map(x=>({value:x.segment,at:x.index}));}
+function emojiTail(value,parts){if(!parts.length)return null;const tail=value.slice(parts[0].at);return [...emojiSegmenter.segment(tail)].every(x=>emojiRx.test(x.segment)||/^\s+$/u.test(x.segment))?tail:null;}
+export function protectEmoji(source,result){
+ const a=emojiParts(source),b=emojiParts(result),same=JSON.stringify(a.map(x=>x.value))===JSON.stringify(b.map(x=>x.value));
+ if(same)return {text:result,notices:[]};
+ const tail=emojiTail(source,a),bt=emojiTail(result,b);
+ // Restore only an unambiguous trailing sequence; never relocate inline emoji.
+ if(tail!==null&&(!b.length||(bt!==null&&b.every((x,i)=>x.value===a[i]?.value)))){
+  const base=(b.length?result.slice(0,b[0].at):result).trimEnd();
+  if(base){const before=source.slice(0,a[0].at);const gap=before.match(/\s*$/u)[0];return {text:base+gap+tail,notices:[]};}
+ }
+ return {text:result,notices:['Check emoji: missing, added or reordered symbols.']};
+}
+const enNegative=/\b(?:not|never|no|nobody|nothing|nowhere|neither|nor|cannot|\w+n['’]t)\b/i;
+const esNegative=/\b(?:no|nunca|jamas|nadie|nada|ningun[oa]?|tampoco|ni|sin)\b/i;
+const numbers=s=>(s.match(/\d+(?:[.,:]\d+)*/g)||[]).sort();
+const timePairs=[['yesterday','ayer'],['today','hoy'],['tomorrow','manana'],['last night','anoche']];
+const relationRules=[
+ ['miss',/\bi\s+miss(?:ed)?\s+(?:you|u)\b/i,/\byou\s+miss(?:ed)?\s+me\b/i,/\bme\s+extran(?:as|as(?:te)?|aste|abas)\b/i,/\bte\s+extran(?:o|e|aba)\b/i],
+ ['love',/\bi\s+love\s+(?:you|u)\b/i,/\byou\s+love\s+me\b/i,/\bme\s+(?:amas|queres|quieres)\b/i,/\bte\s+(?:amo|quiero)\b/i],
+ ['need',/\bi\s+need\s+(?:you|u)\b/i,/\byou\s+need\s+me\b/i,/\bme\s+necesitas\b/i,/\bte\s+necesito\b/i],
+ ['call',/\bi\s+called\s+(?:you|u)\b/i,/\byou\s+called\s+me\b/i,/\bme\s+llamaste\b/i,/\bte\s+llame\b/i],
+ ['tell',/\bi\s+told\s+(?:you|u)\b/i,/\byou\s+told\s+me\b/i,/\bme\s+dijiste\b/i,/\bte\s+dije\b/i],
+ ['ask',/\bi\s+asked\s+(?:you|u)\b/i,/\byou\s+asked\s+me\b/i,/\bme\s+preguntaste\b/i,/\bte\s+pregunte\b/i]
+];
+// Correct only a recognized opening clause with the same time and matching conjunction.
+function repairMissOpening(source,result,from,to){
+ if(!isEn(from)||!isEs(to)||to==='es-ES'||/["“”`\r\n]/.test(source))return result;
+ const s=source.match(/^\s*(i missed (?:you|u)|you missed me)(?:\s+(yesterday|today|last night))?(?=\s*(?:[,.;!?]|$|\b(?:but|and)\b))/i);
+ const t=result.match(/^\s*(me extrañaste|te extrañé)(?:\s+(ayer|hoy|anoche))?(?=\s*(?:[,.;!?]|$|\b(?:pero|y)\b))/iu);
+ if(!s||!t)return result;
+ const expectedTime={yesterday:'ayer',today:'hoy','last night':'anoche'}[(s[2]||'').toLowerCase()]||'';
+ if((t[2]||'').toLowerCase()!==expectedTime)return result;
+ const restS=source.slice(s[0].length),restT=result.slice(t[0].length);
+ const connector=(r,rx)=>r.match(rx)?.[1]?.toLowerCase()||'';
+ const cs=connector(restS,/^\s*,?\s*(but|and)\b/i),ct=connector(restT,/^\s*,?\s*(pero|y)\b/i);
+ if((cs||ct)&&({but:'pero',and:'y'}[cs]!==ct))return result;
+ // No multi-clause repair unless the first conjunction is matched. No questions.
+ if((restS.trim()&&!/^[.!]$/.test(restS.trim())&&!cs)||(restT.trim()&&!/^[.!]$/.test(restT.trim())&&!ct))return result;
+ const wanted=/^i\b/i.test(s[1])?'te extrañé':'me extrañaste';
+ if(fold(t[1])===fold(wanted))return result;
+ return result.replace(t[1],caseLike(wanted,t[1]));
+}
+export function semanticReview(source,result,from,to){
+ const notices=[];const a=fold(source),b=fold(result);
+ const forward=isEn(from)&&isEs(to),reverse=isEs(from)&&isEn(to);
+ if(JSON.stringify(numbers(source))!==JSON.stringify(numbers(result)))notices.push('Check number counts or times.');
+ if(!forward&&!reverse)return notices;
+ const en=forward?a:b,es=forward?b:a;
+ if(enNegative.test(en)!==esNegative.test(es))notices.push('Check meaning: possible negation change.');
+ // These lexical signals are intentionally warnings: paraphrases can be legitimate.
+ for(const [e,s] of timePairs){const er=new RegExp('\\b'+e+'\\b','i'),sr=new RegExp('\\b'+s+'\\b','i');if(er.test(en)!==sr.test(es))notices.push('Check meaning: time reference '+e+'.');}
+ for(const [label,e1,e2,s2,s1] of relationRules){
+  if((e1.test(en)&&!e2.test(en)&&s2.test(es)&&!s1.test(es))||(e2.test(en)&&!e1.test(en)&&s1.test(es)&&!s2.test(es)))notices.push('Check meaning: possible reversed subject/object ('+label+').');
+ }
+ if(/\bi missed (?:you|u)\b/i.test(en)&&!/\bi miss (?:you|u)\b/i.test(en)&&/\bte extrano\b/i.test(es)&&!/\bte (?:extrane|extranaba)\b/i.test(es))notices.push('Check meaning: possible past-to-present change (miss).');
+ if(/\bi miss (?:you|u)\b/i.test(en)&&!/\bi missed (?:you|u)\b/i.test(en)&&/\bte (?:extrane|extranaba)\b/i.test(es)&&!/\bte extrano\b/i.test(es))notices.push('Check meaning: possible present-to-past change (miss).');
+ return notices;
+}
+export function needsQualityRetry(notices){return notices.some(n=>/^Check (?:meaning|number|emoji|links|untranslated shorthand|shorthand:)/i.test(n));}
+export function acceptQualityRetry(before,after){return Boolean(after.text.trim())&&!needsQualityRetry(after.notices)&&after.notices.every(n=>before.notices.includes(n));}
+
 export function finishChatInput(original,translated,prepared,from,to){
+ if(prepared.format)translated=repairMissOpening(prepared.text,translated,from,to);
  const guarded=guardMeaning(original,translated,prepared,from,to);
  let result=prepared.prefix?guarded.text.trim():guarded.text;
  if(prepared.prefix)result=prepared.prefix+result;
@@ -196,6 +266,10 @@ export function finishChatInput(original,translated,prepared,from,to){
  if(prepared.format&&!/[!¡]/.test(original)&&/[!¡]/.test(refined.text))refined.notices.push('Check punctuation: exclamation added.');
  if(prepared.format&&original.includes('!!')&&!refined.text.includes('!!'))refined.notices.push('Check repeated exclamation marks.');
  if(prepared.format&&original.includes('??')&&!refined.text.includes('??'))refined.notices.push('Check repeated question marks.');
+ if(isEn(from)&&isEs(to)&&words(original).some(w=>stretchInfo(w.word)?.base==='you')&&!words(refined.text).some(w=>['ti','vos','tu','usted'].includes(stretchInfo(w.word)?.base)))refined.notices.push('Check expressive spelling: emphasis on you may be missing.');
+ const emoji=protectEmoji(original,refined.text);
+ refined.text=emoji.text;refined.notices.push(...emoji.notices,...semanticReview(original,refined.text,from,to));
+ refined.notices=[...new Set(refined.notices)];
  return refined;
 }
 

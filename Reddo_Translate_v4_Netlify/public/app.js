@@ -36,7 +36,7 @@ async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notic
     const prep=await prepareLocal({kind:'translate',from:ui.from.value,to:ui.to.value,style:ui.style.value,profileId:$('profile').value||null},thisController.signal);
     if(id!==version)return;
     const authMs=performance.now()-start;
-    const chatStyle=await import('/chat-style.mjs?v=69');
+    const chatStyle=await import('/chat-style.mjs?v=70');
     if(id!==version)return;
     const actualTo=prep.to||ui.to.value,actualFrom=ui.from.value;
     const instant=chatStyle.fastChat(original,actualFrom,actualTo,prep.style||ui.style.value,!!$('profile').value);
@@ -48,7 +48,25 @@ async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notic
     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
     const line=raw=>{if(!raw.trim()||done)return;const data=JSON.parse(raw);if(data.error)throw Error('Ollama could not complete translation.');if(data.message?.content){if(first===null)first=performance.now()-start;ui.result.value+=data.message.content;ui.status.textContent='Receiving translation…';}if(data.done){if(data.done_reason==='length')throw Error('Translation reached its output limit. Try shorter text.');stats=data;done=true;}};
     try{while(!done){const {value,done:ended}=await reader.read();if(id!==version)return;if(ended){buffer+=decoder.decode();if(buffer.trim())line(buffer);break;}buffer+=decoder.decode(value,{stream:true});let idx;while((idx=buffer.indexOf('\n'))>=0){line(buffer.slice(0,idx));buffer=buffer.slice(idx+1);}}}finally{await reader.cancel().catch(()=>{});}
-    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');const refined=chatStyle.finishChatInput(original,ui.result.value,prepared,actualFrom,actualTo);ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent=refined.notices.length?'Translation ready · Review':'Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,stats,first);
+    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');let refined=chatStyle.finishChatInput(original,ui.result.value,prepared,actualFrom,actualTo);
+    let retryMs=null,retryAccepted=false;
+    // Only retry a flagged high-risk result. Source stays on localhost and the
+    // original authorization is valid for this single user-requested translation.
+    if(chatStyle.needsQualityRetry(refined.notices)){
+     ui.status.textContent='Checking translation…';const retryStart=performance.now();
+     try{
+      const retrySignal=AbortSignal.any([thisController.signal,AbortSignal.timeout(30000)]);
+      const retry=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:prep.model,messages:[{role:'system',content:system+'\nRe-translate from the original only. Carefully preserve actor, recipient, verb tense, negations, numbers, dates, emojis and exact meaning. Do not embellish.'},{role:'user',content:prepared.text}],stream:false,keep_alive:'30m',options:{temperature:0,num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:retrySignal});
+      if(id!==version)return;
+      if(retry.ok){const data=await retry.json();if(id!==version)return;if(data.done&&data.done_reason!=='length'&&typeof data.message?.content==='string'&&data.message.content.trim()){
+       const candidate=chatStyle.finishChatInput(original,data.message.content,prepared,actualFrom,actualTo);
+       if(chatStyle.acceptQualityRetry(refined,candidate)){refined=candidate;retryAccepted=true;}
+      }}
+     }catch(e){if(id!==version||thisController.signal.aborted)return;/* retain first result and warning */}
+     retryMs=performance.now()-retryStart;
+    }
+    if(id!==version)return;
+    ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent=refined.notices.length?'Translation ready · Review':retryAccepted?'Translation ready · Rechecked':'Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,stats,first)+(retryMs===null?'':' | Quality retry: '+(retryMs/1000).toFixed(2)+' s ('+(retryAccepted?'accepted':'review first result')+')');
   }catch(e){if(id!==version)return;complete=false;ui.copy.disabled=true;ui.status.textContent=ui.result.value?'Incomplete result':'Not translated';notice(e.name==='AbortError'?'Translation canceled.':e.message||'Connection error.');}
   finally{if(id===version){running=false;controller=null;updateRunning();}}
 }
