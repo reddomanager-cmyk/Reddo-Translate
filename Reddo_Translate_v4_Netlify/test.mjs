@@ -160,3 +160,38 @@ test('new prompts remain stable for identical profile and settings',async()=>{
  const mock=async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([company]);
  const a=await (await prepare(prepareReq(settings),env,mock)).json(),b=await (await prepare(prepareReq(settings),env,mock)).json();assert.equal(a.system,b.system);assert.match(a.system,/No extra greetings, fillers or intensifiers/);
 });
+
+import {compactProfileGlossary,buildCompactSystem} from './public/chat-style.mjs';
+const mexGlossary='Hey babe = Qué onda amor\nBabe = bebé\nAre you serious? = ¿Es neta?\nNo way = no manches\nI miss you so much = te extraño un buen\nWait a second = espérame tantito';
+test('smart glossary matches complete source phrases after safe normalization',()=>{
+ const src='omggg no way!! are u serious?',p=normalizeChatInput(src,'en','es-MX','local');
+ assert.equal(compactProfileGlossary(mexGlossary,src,p.text),'Are you serious? = ¿Es neta?\nNo way = no manches');
+ assert.equal(compactProfileGlossary(mexGlossary,'bby wyd rn? i miss you','what are you doing right now? i miss you'),'');
+ assert.equal(compactProfileGlossary(mexGlossary,'babeeee i was thinking about u','i was thinking about u'),'Babe = bebé');
+ assert.equal(compactProfileGlossary('Always prefer tú.\nBabe = bebé','hi','hi'),'Always prefer tú.\nBabe = bebé');
+});
+test('compact prompt preserves full notes, gender and avoid preferences; excludes irrelevant glossary',async()=>{
+ const profile={...company,glossary:mexGlossary,notes:'Use natural Mexican tuteo. Preserve emotional intensity.',avoid:'che, parce'};
+ const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'natural',profileId:'company:'+company.id}),env,async url=>url.includes('/rpc/')?Response.json([authRow]):Response.json([profile]));
+ const d=await r.json(),src='omggg no way!! are u serious?',p=normalizeChatInput(src,'en',d.to,d.style);
+ const sys=buildCompactSystem(d,src,p,'en',d.to);
+ assert.equal(d.to,'es-MX');assert.equal(d.profilePrefs.gender,'feminine');assert.match(sys,/feminine/);assert.match(sys,/che, parce/);assert.match(sys,/Preserve emotional intensity/);assert.match(sys,/no manches/);assert.match(sys,/Es neta/);assert.doesNotMatch(sys,/espérame tantito|Qué onda amor|te extraño un buen/);assert.ok(sys.length<d.system.length);assert.match(d.system,/espérame tantito/);
+});
+test('compact client falls back for older deployments, other registers and quoted text',()=>{
+ const d={system:'legacy profile',compactSystem:'compact',profilePrefs:{glossary:mexGlossary}};
+ for(const [src,from,to,style] of [['idk','en','es-MX','literal'],['"bby"','en','es-MX','local'],['hola','es-MX','en','local']]){
+  const p=normalizeChatInput(src,from,to,style);assert.ok(buildCompactSystem(d,src,p,from,to).startsWith('legacy profile'));
+ }
+ assert.equal(buildCompactSystem({system:'legacy'},'hi',normalizeChatInput('hi','en','es-MX','local'),'en','es-MX'),'legacy');
+});
+test('stretched explicit babe vocative survives independently of the model',()=>{
+ const src='babeeee i was thinking about u all dayyyy',p=normalizeChatInput(src,'en','es-MX','local');
+ assert.equal(p.prefix,'bebeeee ');assert.equal(p.text,'i was thinking about u all dayyyy');
+ const r=finishChatInput(src,'Estaba pensando en ti todo el díaaaa.',p,'en','es-MX');assert.equal(r.text,'bebeeee estaba pensando en ti todo el díaaaa');assert.equal(r.notices.length,0);
+ for(const src of ['baby is sleeping','"babeeee" i said','babeeee is a word'])assert.equal(normalizeChatInput(src,'en','es-MX','local').prefix,'');
+});
+test('punctuation diagnostics flag invented and changed emphasis without deleting legitimate signs',()=>{
+ const src='i was thinking about you',p=normalizeChatInput(src,'en','es-MX','local');assert.match(finishChatInput(src,'¿estaba pensando en ti?',p,'en','es-MX').notices.join(' '),/question added/);
+ const q='no way!! are u serious?',pq=normalizeChatInput(q,'en','es-MX','local');assert.match(finishChatInput(q,'¿no manches?! ¿es neta?',pq,'en','es-MX').notices.join(' '),/repeated exclamation/);
+ const ok='did you sleep well?',po=normalizeChatInput(ok,'en','es-MX','local');assert.equal(finishChatInput(ok,'¿Dormiste bien?',po,'en','es-MX').notices.length,0);
+});

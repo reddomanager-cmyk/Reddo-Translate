@@ -36,13 +36,13 @@ async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notic
     const prep=await prepareLocal({kind:'translate',from:ui.from.value,to:ui.to.value,style:ui.style.value,profileId:$('profile').value||null},thisController.signal);
     if(id!==version)return;
     const authMs=performance.now()-start;
-    const chatStyle=await import('/chat-style.mjs?v=67');
+    const chatStyle=await import('/chat-style.mjs?v=68');
     if(id!==version)return;
     const actualTo=prep.to||ui.to.value,actualFrom=ui.from.value;
     const instant=chatStyle.fastChat(original,actualFrom,actualTo,prep.style||ui.style.value,!!$('profile').value);
     if(instant!==null){ui.result.value=instant;complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready · Quick match';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,{},null,true);return;}
     const prepared=chatStyle.normalizeChatInput(original,actualFrom,actualTo,prep.style||ui.style.value);
-    const system=prep.system+(prepared.stable?'':chatStyle.localChatHints(original,actualFrom,actualTo));
+    const system=chatStyle.buildCompactSystem(prep,original,prepared,actualFrom,actualTo);
     const response=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:prep.model,messages:[{role:'system',content:system},{role:'user',content:prepared.text}],stream:true,keep_alive:'30m',options:{temperature:0,num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:thisController.signal});
     if(!response.ok||!response.body)throw Error('Local engine error ('+response.status+'). Check Ollama and reconnect.');
     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
