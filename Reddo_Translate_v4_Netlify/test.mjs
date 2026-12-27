@@ -297,3 +297,30 @@ test('V7 validates regional equivalents in both directions across available Span
   assert.match(semanticReview('I called you yesterday','me llamaste ayer','en',dialect).join(),/reversed subject/);
  }
 });
+
+import {hybridPrepare,hybridMessages,finishHybrid,useHybrid} from './public/chat-style.mjs';
+test('V8 beta accepts only explicit supported English-to-Spanish local pairs',()=>{
+ for(const to of ['es-MX','es-AR','es-CL','es-VE','es-EC','es-CO','es-ES'])assert.ok(useHybrid('en',to,'local'));
+ for(const [from,to,style] of [['auto','es-MX','local'],['es-AR','en','local'],['en','es-CO-paisa','local'],['en','es-MX','literal'],['en','es-AR','natural']])assert.equal(useHybrid(from,to,style),false);
+});
+test('V8 sends documented single-user translation prompt without profile prose',()=>{
+ const messages=hybridMessages('Are you serious? I really miss you.','en','es-AR');assert.equal(messages.length,1);assert.equal(messages[0].role,'user');assert.match(messages[0].content,/English \(en\) to Spanish \(es-AR\)/);assert.ok(messages[0].content.endsWith('\n\n\nAre you serious? I really miss you.'));
+});
+test('V8 protects greeting, bby, terminal laughter and repeated questions with the observed model output',()=>{
+ const src='heyyyy bby are you serious?? i really miss you lol',p=hybridPrepare(src,'en','es-AR','local');assert.equal(p.text,'are you serious? i really miss you');assert.equal(p.prefix,'holaaaa bby ');assert.equal(p.suffix,' jajaja');
+ const r=finishHybrid(src,'¿De verdad? Te extraño mucho.',p,'en','es-AR',null);assert.equal(r.text,'holaaaa bby ¿posta?? te extraño mucho jajaja');assert.deepEqual(r.notices,[]);
+ const custom=finishHybrid(src,'¿De verdad? Te extraño mucho.',p,'en','es-AR',{notes:'Use neutral Spanish.'});assert.equal(custom.text,'holaaaa bby ¿de verdad?? te extraño mucho jajaja');
+});
+test('V8 restores final emojis exactly and adjusts explicit first-person state for authorized profile gender',()=>{
+ const src="heyyyy bby are you okay?? 😭😭",p=hybridPrepare(src,'en','es-MX','local');assert.equal(p.text,'are you okay?');assert.equal(finishHybrid(src,'¿Estás bien?',p,'en','es-MX',null).text,'holaaaa bby ¿estás bien?? 😭😭');
+ const s="i'm very tired today ❤️",q=hybridPrepare(s,'en','es-MX','local');assert.equal(finishHybrid(s,'Estoy muy cansado hoy.',q,'en','es-MX',{gender:'feminine'}).text,'estoy muy cansada hoy ❤️');
+});
+test('V8 leaves ambiguous quotes and inline reaction in model input and flags omitted pronoun emphasis',()=>{
+ for(const src of ['what does lol mean?', '"lol"', 'visit https://example.org/lol', 'i laughed lol then cried'])assert.equal(hybridPrepare(src,'en','es-MX','local').text,src);
+ const s="nooooo bby i didn't forget about youuu",p=hybridPrepare(s,'en','es-MX','local');assert.equal(p.text,"i didn't forget about you");const r=finishHybrid(s,'No te he olvidado.',p,'en','es-MX',null);assert.equal(r.text,'nooooo bby no te he olvidado');assert.match(r.notices.join(' '),/emphasis on you/);
+});
+test('V8 preserves observed subject and numbers, flags errors rather than initiating extra inference',()=>{
+ for(const [s,out,want] of [['You missed me but I didn\'t miss you.','Me extrañaste, pero yo no te extrañé.','Me extrañaste, pero yo no te extrañé.'],["I'll call you in 15 minutes, not 50!!",'Te llamaré en 15 minutos, ¡no en 50!','Te llamaré en 15 minutos, ¡no en 50!!']]){
+ const p=hybridPrepare(s,'en','es-MX','local');const r=finishHybrid(s,out,p,'en','es-MX',null);assert.equal(r.text,want);assert.deepEqual(r.notices,[]);
+ }
+});

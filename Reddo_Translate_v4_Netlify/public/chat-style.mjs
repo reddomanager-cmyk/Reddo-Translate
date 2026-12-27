@@ -302,3 +302,58 @@ export function buildCompactSystem(prep,original,prepared,from,to){
  if(/\btight[ -]ass\b/i.test(t))system+=' Interpret the whole phrase in context, not asco.';
  return system;
 }
+
+// V8 experimental path: opt-in only. TranslateGemma gets its documented single-user
+// translation template, not the general Gemma system prompt or profile prose.
+export const hybridModel='translategemma:4b';
+const betaSpanish=new Set(['es-MX','es-AR','es-CL','es-VE','es-EC','es-CO','es-ES']);
+export function useHybrid(from,to,style){return isEn(from)&&betaSpanish.has(to)&&style==='local';}
+export function hybridPrepare(original,from,to,style){
+ const p=normalizeChatInput(original,from,to,style);
+ if(!p.format)return {...p,suffix:''};
+ let text=p.text,suffix='';
+ // Only detach the final independent reaction. Do not move inline emoji or laughter.
+ const ep=emojiParts(text),tail=emojiTail(text,ep);
+ if(tail!==null){const before=text.slice(0,ep[0].at);const gap=before.match(/\s*$/u)[0];if(before.trim()){suffix=gap+tail;text=before.trimEnd();}}
+ const laugh=text.match(/(\s+)(lol)([.!?]*)$/i);
+ if(laugh&&text.slice(0,laugh.index).trim()&&!/\b(?:the|a|an|say|said|write|type|spell|called|named)\s*$/i.test(text.slice(0,laugh.index))){suffix=laugh[1]+caseLike('jajaja',laugh[2])+laugh[3]+suffix;text=text.slice(0,laugh.index).trimEnd();}
+ // A standalone elongated you is still the same pronoun, not an extra word.
+ text=text.replace(/\byou{3,}\b/gi,m=>caseLike('you',m));
+ // Normalize punctuation for inference only. The original runs remain available.
+ text=text.replace(/([!?])\1+/g,'$1');
+ return {...p,text,suffix};
+}
+export function hybridMessages(text,from,to){
+ if(!useHybrid(from,to,'local'))throw Error('Unsupported experimental language pair.');
+ return [{role:'user',content:`You are a professional English (${from}) to Spanish (${to}) translator. Your goal is to accurately convey the meaning and nuances of the original English text while adhering to Spanish grammar, vocabulary, and cultural sensitivities.\nProduce only the Spanish translation, without any additional explanations or commentary. Please translate the following English text into Spanish:\n\n\n${text}`}];
+}
+export function finishHybrid(original,translated,p,from,to,prefs){
+ let body=translated.trim();
+ // Regionalize only matched source questions with an unambiguous translated clause.
+ // Do not blindly apply the glossary or gender to arbitrary words.
+ if(p.format){
+  const serious=/^(?:are (?:you|u) serious)\?/i.test(p.text);
+  const question=body.match(/^(¿?(?:de verdad|en serio|es en serio)\?)/iu);
+  const alias=to==='es-AR'?'¿posta?':to==='es-MX'?'¿es neta?':null;
+  if(serious&&question&&alias&&!prefs?.avoid?.trim()&&!prefs?.glossary?.trim()&&!prefs?.notes?.trim())body=caseLike(alias,question[0])+body.slice(question[0].length);
+  // A gender change is safe only for a recognized singular first-person state.
+  const self=p.text.match(/^i(?: am|'m)\s+(?:(?:very|so|really)\s+)?(tired|busy|ready|happy|alone|bored|worried|excited)(?:\b)/i);
+  const adj={tired:'cansad',busy:'ocupad',ready:'list',happy:'content',alone:'sol',bored:'aburrid',worried:'preocupad',excited:'emocionad'};
+  if(self&&['feminine','masculine'].includes(prefs?.gender)&&!/[;\n]|\b(?:and|or|but)\b/i.test(p.text)){
+   const stem=adj[self[1].toLowerCase()];const match=body.match(new RegExp('^(?:(?:yo\\s+)?estoy\\s+(?:(?:muy|tan|re|realmente)\\s+)?)('+stem+'[oa])\\b','iu'));
+   if(match)body=body.slice(0,match[0].length-match[1].length)+caseLike(stem+(prefs.gender==='feminine'?'a':'o'),match[1])+body.slice(match[0].length);
+  }
+  // Remove an added final period only in chat with no source terminal punctuation.
+  if(!/[.!?…]$/.test(p.text.trim())&&/[^.]\.$/.test(body))body=body.slice(0,-1);
+ }
+ let result=(p.prefix||'')+body+(p.suffix||'');
+ if(p.format){result=restorePunctuation(original,result);if(original===original.toLowerCase())result=result.toLowerCase();}
+ const refined=preserveChatStyle(original,result,from,to),emoji=protectEmoji(original,refined.text);
+ refined.text=emoji.text;refined.notices.push(...emoji.notices,...semanticReview(original,refined.text,from,to));
+ if(p.format&&original.includes('??')&&!refined.text.includes('??'))refined.notices.push('Check repeated question marks.');
+ if(p.format&&original.includes('!!')&&!refined.text.includes('!!'))refined.notices.push('Check repeated exclamation marks.');
+ if(p.format&&!/[!¡]/.test(original)&&/[!¡]/.test(refined.text))refined.notices.push('Check punctuation: exclamation added.');
+ if(p.format&&!/[?¿]/.test(original)&&/[?¿]/.test(refined.text))refined.notices.push('Check punctuation: question added.');
+ if(words(original).some(w=>stretchInfo(w.word)?.base==='you')&&!words(refined.text).some(w=>['ti','vos','tu','usted'].includes(stretchInfo(w.word)?.base)))refined.notices.push('Check expressive spelling: emphasis on you may be missing.');
+ return {...refined,notices:[...new Set(refined.notices)]};
+}
