@@ -186,7 +186,7 @@ test('compact client falls back for older deployments, other registers and quote
 });
 test('stretched explicit babe vocative survives independently of the model',()=>{
  const src='babeeee i was thinking about u all dayyyy',p=normalizeChatInput(src,'en','es-MX','local');
- assert.equal(p.prefix,'bebeeee ');assert.equal(p.text,'i was thinking about u all dayyyy');
+ assert.equal(p.prefix,'bebeeee ');assert.equal(p.text,'i was thinking about you all day');
  const r=finishChatInput(src,'Estaba pensando en ti todo el díaaaa.',p,'en','es-MX');assert.equal(r.text,'bebeeee estaba pensando en ti todo el díaaaa');assert.equal(r.notices.length,0);
  for(const src of ['baby is sleeping','"babeeee" i said','babeeee is a word'])assert.equal(normalizeChatInput(src,'en','es-MX','local').prefix,'');
 });
@@ -194,4 +194,45 @@ test('punctuation diagnostics flag invented and changed emphasis without deletin
  const src='i was thinking about you',p=normalizeChatInput(src,'en','es-MX','local');assert.match(finishChatInput(src,'¿estaba pensando en ti?',p,'en','es-MX').notices.join(' '),/question added/);
  const q='no way!! are u serious?',pq=normalizeChatInput(q,'en','es-MX','local');assert.match(finishChatInput(q,'¿no manches?! ¿es neta?',pq,'en','es-MX').notices.join(' '),/repeated exclamation/);
  const ok='did you sleep well?',po=normalizeChatInput(ok,'en','es-MX','local');assert.equal(finishChatInput(ok,'¿Dormiste bien?',po,'en','es-MX').notices.length,0);
+});
+
+test('V6.9 repairs the observed meaning error and restores emphasis on translated day',()=>{
+ const src='babeeee i was thinking about u all dayyyy';
+ const p=normalizeChatInput(src,'en','es-MX','local');
+ assert.equal(p.text,'i was thinking about you all day');
+ const r=finishChatInput(src,'te extraño todo el díayyy',p,'en','es-MX');
+ assert.equal(r.text,'bebeeee estaba pensando en ti todo el díaaaa');assert.deepEqual(r.notices,[]);
+});
+test('V6.9 repairs only a recognized standalone thinking clause across dialects',()=>{
+ for(const [src,dialect,out,want] of [
+  ['I was thinking about you all day','es-AR','Te extrañaba todo el día','Estaba pensando en vos todo el día'],
+  ['i am thinking of you right now','es-MX','te extraño','estoy pensando en ti ahorita'],
+  ['i have been thinking about you since yesterday','es-CL','te extraño desde ayer','te extraño desde ayer'],
+  ['i was thinking about you and i miss you','es-AR','pensaba en vos y te extraño','pensaba en vos y te extraño']]){
+  const p=normalizeChatInput(src,'en',dialect,'local');assert.equal(finishChatInput(src,out,p,'en',dialect).text,want);
+ }
+});
+test('V6.9 leaves complex semantic substitutions visible for review rather than guessing',()=>{
+ const src='i was thinking about you since yesterday',p=normalizeChatInput(src,'en','es-MX','local');
+ const r=finishChatInput(src,'te extraño desde ayer',p,'en','es-MX');assert.equal(r.text,'te extraño desde ayer');assert.match(r.notices.join(' '),/Check meaning/);
+ const miss='i miss you',pm=normalizeChatInput(miss,'en','es-MX','local');assert.match(finishChatInput(miss,'pienso en ti',pm,'en','es-MX').notices.join(' '),/Check meaning/);
+});
+test('V6.9 keeps correct meaning and restores day/night emphasis without foreign suffixes',()=>{
+ for(const [src,out,want] of [['all dayyyy','todo el día','todo el díaaaa'],['all dayyyy','todo el díayyy','todo el díaaaa'],['all nightttt','toda la noche','toda la nocheeee'],['dayyyy day','día día','día día'],['visit https://test.invalid/dayyyy','visita https://test.invalid/dayyyy','visita https://test.invalid/dayyyy']])assert.equal(preserveChatStyle(src,out,'en','es-MX').text,want);
+});
+test('V6.9 restores repeated punctuation only when terminal sign runs align',()=>{
+ const src='omggg no way!! are u serious?',p=normalizeChatInput(src,'en','es-MX','local');
+ const r=finishChatInput(src,'¡No manches! ¿es neta?',p,'en','es-MX');assert.equal(r.text,'omggg ¡no manches!! ¿es neta?');assert.deepEqual(r.notices,[]);
+ const q='really?? why???',pq=normalizeChatInput(q,'en','es-AR','local');assert.equal(finishChatInput(q,'¿en serio? ¿por qué?',pq,'en','es-AR').text,'¿en serio?? ¿por qué???');
+ assert.match(finishChatInput(src,'¿no manches?! ¿es neta?',p,'en','es-MX').notices.join(' '),/repeated exclamation/);
+});
+test('V6.9 semantic repair is not applied to literal or quoted content',()=>{
+ for(const [src,style] of [['i was thinking about you','literal'],['"i was thinking about you"','local']]){
+  const p=normalizeChatInput(src,'en','es-MX',style);assert.equal(finishChatInput(src,'te extraño',p,'en','es-MX').text,'te extraño');
+ }
+});
+test('V6.9 compact prompt explicitly separates thinking from missing and profile examples',()=>{
+ const src='i was thinking about u all dayyyy',p=normalizeChatInput(src,'en','es-MX','local');
+ const s=buildCompactSystem({system:'legacy',compactSystem:'Translate only.',profilePrefs:{notes:'Use Mexican chat',glossary:'I miss you = te extraño'}},src,p,'en','es-MX');
+ assert.match(s,/pensar en, not extrañar/);assert.match(s,/examples are not text to insert/);assert.doesNotMatch(s,/I miss you =/);
 });
