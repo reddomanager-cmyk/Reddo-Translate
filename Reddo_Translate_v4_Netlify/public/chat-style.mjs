@@ -357,3 +357,68 @@ export function finishHybrid(original,translated,p,from,to,prefs){
  if(words(original).some(w=>stretchInfo(w.word)?.base==='you')&&!words(refined.text).some(w=>['ti','vos','tu','usted'].includes(stretchInfo(w.word)?.base)))refined.notices.push('Check expressive spelling: emphasis on you may be missing.');
  return {...refined,notices:[...new Set(refined.notices)]};
 }
+
+// Unified routing: supported explicit cross-language pairs use the translation model.
+// Auto-detect, same-language rewriting, long texts and missing model keep the legacy path.
+export function unifiedRoute(from,to,source,installed=true){return installed&&source.length<=2200&&((isEn(from)&&isEs(to))||(isEs(from)&&isEn(to)));}
+const translationCode=code=>({'es-CO-paisa':'es-CO','es-CO-bogota':'es-CO','es-419':'es'}[code]||code);
+export function unifiedMessages(text,from,to){
+ const a=isEn(from)?'English':'Spanish',b=isEn(to)?'English':'Spanish';
+ return [{role:'user',content:`You are a professional ${a} (${translationCode(from)}) to ${b} (${translationCode(to)}) translator. Your goal is to accurately convey the meaning and nuances of the original ${a} text while adhering to ${b} grammar, vocabulary, and cultural sensitivities.\nProduce only the ${b} translation, without any additional explanations or commentary. Please translate the following ${a} text into ${b}:\n\n\n${text}`}];
+}
+export function unifiedPrepare(original,from,to,style){
+ // Do not normalize literal text, quotes, URLs or metalinguistic discussion.
+ if(style!=='local'||/[\r\n"“”`<>@#]|https?:|www\.|\b(?:means?|meaning|stands for|spelling|called|word|letters|username)\b/i.test(original))return {text:original,prefix:'',suffix:'',format:false};
+ if(isEn(from)&&isEs(to)){
+  const p=hybridPrepare(original,from,to,style);
+  // The benchmark showed normalizing a stretched pronoun sometimes invents a name.
+  // Preserve it in the model input unless we have an independent protected prefix.
+  if(/\bforget about you{3,}\b/i.test(original))p.text=p.text.replace(/\bforget about you\b/i,m=>m+'u'.repeat((original.match(/\byou{3,}\b/i)?.[0].length||3)-3));
+  // Preserve explicit greeting before a declarative sentence, not just a question.
+  if(!p.prefix){const m=p.text.match(/^(he(y{3,}))\s+(bby)\s+(?=i\b)/i);if(m){p.prefix=caseLike('hol'+'a'.repeat(m[2].length),m[1])+' '+m[3]+' ';p.text=p.text.slice(m[0].length);}}
+  return p;
+ }
+ let text=original,prefix='',suffix='';
+ const ep=emojiParts(text),tail=emojiTail(text,ep);
+ if(tail!==null&&text.slice(0,ep[0].at).trim()){const before=text.slice(0,ep[0].at);suffix=before.match(/\s*$/u)[0]+tail;text=before.trimEnd();}
+ const laugh=text.match(/(\s+)((?:ja){2,}ja?)([.!?]*)$/i);
+ if(laugh&&text.slice(0,laugh.index).trim()&&!/\b(?:dije|escribe|escribí|palabra)\s*$/iu.test(text.slice(0,laugh.index))){suffix=laugh[1]+caseLike('haha',laugh[2])+laugh[3]+suffix;text=text.slice(0,laugh.index).trimEnd();}
+ // These region-specific phrases are normalized only at a clear clause boundary.
+ if(from==='es-AR')text=text.replace(/^bancame un toque(?=\s*[,.;!?]|$)/i,'espera un momento');
+ if(from==='es-VE')text=text.replace(/^epa(?=\s*[,!]|$)/i,'hola').replace(/\bte extraño burda\b/iu,'te extraño mucho');
+ if(from==='es-CL')text=text.replace(/^¿?cachái lo que te digo\?/iu,'¿Entiendes lo que te digo?').replace(/\bque vengai\b/iu,'que vengas');
+ return {text,prefix,suffix,format:true};
+}
+const phraseNorm=s=>fold(s).replace(/[^\p{L}\p{N}'’]+/gu,' ').trim();
+function phraseContains(hay,needle){return needle&&(' '+phraseNorm(hay)+' ').includes(' '+phraseNorm(needle)+' ');}
+function preferenceWarnings(source,result,prefs){
+ const out=[];if(!prefs)return out;
+ // Structured glossary entries only. No unvalidated substring replacement.
+ for(const line of (prefs.glossary||'').split(/\r?\n/)){
+  const m=line.match(/^\s*([^=]+?)\s*=\s*([^=]+?)\s*$/u);if(m&&phraseContains(source,m[1])&&!phraseContains(result,m[2]))out.push('Check profile: applicable glossary entry.');
+ }
+ for(const term of (prefs.avoid||'').split(/[,;\n]/).map(x=>x.trim()).filter(Boolean))if(phraseContains(result,term))out.push('Check profile: avoided expression.');
+ return [...new Set(out)];
+}
+export function finishUnified(original,translated,p,from,to,prefs,style){
+ const r=finishHybrid(original,translated,p,from,to,prefs);
+ if(p.format&&isEn(from)&&isEs(to)){
+  // Restore a single explicit intensifier when its corresponding translation is clear.
+  if(/\bso{3,}\b/i.test(original)&&/\b(?:muy|tan)\b/iu.test(r.text)&&!/[\r\n]/.test(original)){
+   const hits=[...r.text.matchAll(/\b(?:muy|tan)\b/giu)];if(hits.length===1){const m=hits[0],extra=original.match(/\bso{3,}\b/i)[0].length-2;const v=m[0].toLowerCase()==='muy'?m[0].slice(0,2)+m[0][1].repeat(extra)+m[0].slice(2):m[0].slice(0,2)+m[0][1].repeat(extra)+m[0].slice(2);r.text=r.text.slice(0,m.index)+v+r.text.slice(m.index+m[0].length);}
+  }
+ }
+ // Compare to the actual original, not a cleaned version. Warnings intentionally
+ // err on the side of review and never constitute proof of fidelity.
+ const a=fold(original),b=fold(r.text);
+ if(isEn(from)&&isEs(to)){
+  if(/\bforget(?:ting)? about (?:you+|u)\b/i.test(a)&&/\b(?:nombre|extran\w*)\b/i.test(b)&&! /\b(?:name|miss)\b/i.test(a))r.notices.push('Check meaning: forgetting a person may have changed.');
+  if(/\b(?:i was thinking|i am thinking|i think) about (?:you|u)\b/i.test(a)&&/\b(?:todos ustedes|en ustedes|interrumpirles)\b/i.test(b))r.notices.push('Check meaning: possible unintended plural recipient.');
+  if(/\b(?:i will|i'll) call (?:you|u)\b/i.test(a)&&/\bme llam(?:o|are)\b/i.test(b))r.notices.push('Check meaning: possible reversed subject/object (call).');
+ }
+ if(isEs(from)&&isEn(to)&&phraseNorm(original)===phraseNorm(r.text)&&words(original).length>3)r.notices.push('Check meaning: source may be untranslated.');
+ r.notices.push(...preferenceWarnings(original,r.text,prefs));
+ return {...r,notices:[...new Set(r.notices)]};
+}
+export function unifiedRetry(notices){return needsQualityRetry(notices)||notices.some(n=>n.startsWith('Check profile:'));}
+export function acceptUnifiedRetry(before,after){return Boolean(after.text.trim())&&!unifiedRetry(after.notices)&&after.notices.every(n=>before.notices.includes(n));}

@@ -3,14 +3,13 @@ const ui=Object.fromEntries(['access','from','to','swap','source','result','past
 const get=(storage,k,f='')=>{try{return storage.getItem(k)??f;}catch{return f;}};
 const set=(storage,k,v)=>{try{storage.setItem(k,v);}catch{}};
 let engineConnected=false,engineModel="gemma3:4b",checkingAccess=false;
-const hybridBeta=new URLSearchParams(location.search).get("engine")==="hybrid";
+let translationModelAvailable=false;
 const betaModel="translategemma:4b";
-if(hybridBeta)document.querySelector(".eyebrow").textContent="BROWSER + LOCAL ENGINE · V8.0 HYBRID BETA";
 const AUTO_DELAY=750;
 let code=get(sessionStorage,'red_v3_code'),ready=false,timer,controller,version=0,running=false,complete=false;
 const preferences=()=>{for(const key of ['from','to','style'])set(localStorage,'red_v2_'+key,ui[key].value);set(localStorage,'red_auto',String(ui.auto.checked));};
 const notice=message=>{ui.notice.hidden=!message;ui.notice.textContent=message||'';};
-function setEngine(ok,hint){engineConnected=ok;$('engineState').textContent=ok?'Local engine connected':'Local engine not connected';$('engineHint').textContent=hint||(ok?(hybridBeta?'TranslateGemma 4B · hybrid beta (limited profile styling)':'Gemma 3 4B · running on this computer'):'Install Ollama and the model, then connect.');$('connectEngine').textContent=ok?'Reconnect engine':'Connect local engine';}
+function setEngine(ok,hint){engineConnected=ok;$('engineState').textContent=ok?'Local engine connected':'Local engine not connected';$('engineHint').textContent=hint||(ok?(translationModelAvailable?'Unified engine · TranslateGemma 4B + Gemma 3':'Gemma 3 fallback · Run ollama pull translategemma:4b to enable unified translation'):'Install Ollama and the model, then connect.');$('connectEngine').textContent=ok?'Reconnect engine':'Connect local engine';}
 const localFetch=(path,options={})=>fetch('http://127.0.0.1:11434'+path,{...options,targetAddressSpace:'loopback',cache:'no-store',credentials:'omit'});
 async function prepareLocal(settings,signal){const r=await fetch('/api/prepare',{method:'POST',headers:{'Content-Type':'application/json','X-Worker-Code':code},body:JSON.stringify(settings),cache:'no-store',signal});const d=await r.json().catch(()=>({}));if(r.status===401){logout();ui.loginError.textContent=d.error||'Access revoked.';}if(r.status===404&&settings.profileId){await loadProfiles(settings.profileId);throw Error('Profile no longer available. Select another profile.');}if(!r.ok)throw Error(d.error||'Authorization failed.');return d;}
 $('connectEngine').addEventListener('click',async()=>{
@@ -20,9 +19,9 @@ $('connectEngine').addEventListener('click',async()=>{
   const r=await localFetch('/api/tags',{signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();
   const data=await r.json();if(code!==currentCode)return;
   if(!data.models?.some(m=>m.name===engineModel||m.model===engineModel)){setEngine(false,'Model missing. Run the local engine installer.');return;}
-  if(hybridBeta&&!data.models?.some(m=>m.name===betaModel||m.model===betaModel)){setEngine(false,'Hybrid beta requires ollama pull translategemma:4b.');return;}
+  translationModelAvailable=Boolean(data.models?.some(m=>m.name===betaModel||m.model===betaModel));
   setEngine(false,'Loading the local model into memory…');b.textContent='Loading engine…';
-  const warm=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:hybridBeta?betaModel:engineModel,messages:[],stream:false,keep_alive:'30m'}),signal:AbortSignal.timeout(90000)});
+  const warm=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:translationModelAvailable?betaModel:engineModel,messages:[],stream:false,keep_alive:'30m'}),signal:AbortSignal.timeout(90000)});
   if(!warm.ok)throw Error();const loaded=await warm.json();if(loaded.error||!loaded.done)throw Error();
   if(code!==currentCode)return;setEngine(true);if(ui.source.value.trim())changed();
  }catch{if(code===currentCode)setEngine(false,'Could not load the model. Open Ollama and reconnect. Check browser local network permission.');}
@@ -40,40 +39,41 @@ async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notic
     const prep=await prepareLocal({kind:'translate',from:ui.from.value,to:ui.to.value,style:ui.style.value,profileId:$('profile').value||null},thisController.signal);
     if(id!==version)return;
     const authMs=performance.now()-start;
-    const chatStyle=await import('/chat-style.mjs?v=80');
+    const chatStyle=await import('/chat-style.mjs?v=81');
     if(id!==version)return;
     const actualTo=prep.to||ui.to.value,actualFrom=ui.from.value;
     const instant=chatStyle.fastChat(original,actualFrom,actualTo,prep.style||ui.style.value,!!$('profile').value);
     if(instant!==null){ui.result.value=instant;complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready · Quick match';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,{},null,true);return;}
     const style=prep.style||ui.style.value;
-    const hybrid=hybridBeta&&chatStyle.useHybrid(actualFrom,actualTo,style);
-    const prepared=hybrid?chatStyle.hybridPrepare(original,actualFrom,actualTo,style):chatStyle.normalizeChatInput(original,actualFrom,actualTo,style);
-    const system=hybrid?'':chatStyle.buildCompactSystem(prep,original,prepared,actualFrom,actualTo);
-    const messages=hybrid?chatStyle.hybridMessages(prepared.text,actualFrom,actualTo):[{role:'system',content:system},{role:'user',content:prepared.text}];
+    const hybrid=chatStyle.unifiedRoute(actualFrom,actualTo,original,translationModelAvailable);
+    const prepared=hybrid?chatStyle.unifiedPrepare(original,actualFrom,actualTo,style):chatStyle.normalizeChatInput(original,actualFrom,actualTo,style);
+    const legacyPrepared=hybrid?chatStyle.normalizeChatInput(original,actualFrom,actualTo,style):prepared;
+    const system=chatStyle.buildCompactSystem(prep,original,legacyPrepared,actualFrom,actualTo);
+    const messages=hybrid?chatStyle.unifiedMessages(prepared.text,actualFrom,actualTo):[{role:'system',content:system},{role:'user',content:prepared.text}];
     const response=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:hybrid?betaModel:prep.model,messages,stream:true,keep_alive:'30m',options:{temperature:0,...(hybrid?{num_ctx:4096}:{}),num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:thisController.signal});
     if(!response.ok||!response.body)throw Error('Local engine error ('+response.status+'). Check Ollama and reconnect.');
     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
     const line=raw=>{if(!raw.trim()||done)return;const data=JSON.parse(raw);if(data.error)throw Error('Ollama could not complete translation.');if(data.message?.content){if(first===null)first=performance.now()-start;ui.result.value+=data.message.content;ui.status.textContent='Receiving translation…';}if(data.done){if(data.done_reason==='length')throw Error('Translation reached its output limit. Try shorter text.');stats=data;done=true;}};
     try{while(!done){const {value,done:ended}=await reader.read();if(id!==version)return;if(ended){buffer+=decoder.decode();if(buffer.trim())line(buffer);break;}buffer+=decoder.decode(value,{stream:true});let idx;while((idx=buffer.indexOf('\n'))>=0){line(buffer.slice(0,idx));buffer=buffer.slice(idx+1);}}}finally{await reader.cancel().catch(()=>{});}
-    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');let refined=hybrid?chatStyle.finishHybrid(original,ui.result.value,prepared,actualFrom,actualTo,prep.profilePrefs):chatStyle.finishChatInput(original,ui.result.value,prepared,actualFrom,actualTo);
+    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');let refined=hybrid?chatStyle.finishUnified(original,ui.result.value,prepared,actualFrom,actualTo,prep.profilePrefs,style):chatStyle.finishChatInput(original,ui.result.value,prepared,actualFrom,actualTo);
     let retryMs=null,retryAccepted=false;
     // Only retry a flagged high-risk result. Source stays on localhost and the
     // original authorization is valid for this single user-requested translation.
-    if(!hybrid&&chatStyle.needsQualityRetry(refined.notices)){
+    if(chatStyle.unifiedRetry(refined.notices)){
      ui.status.textContent='Checking translation…';const retryStart=performance.now();
      try{
       const retrySignal=AbortSignal.any([thisController.signal,AbortSignal.timeout(30000)]);
-      const retry=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:prep.model,messages:[{role:'system',content:system+'\nRe-translate from the original only. Carefully preserve actor, recipient, verb tense, negations, numbers, dates, emojis and exact meaning. Do not embellish.'},{role:'user',content:prepared.text}],stream:false,keep_alive:'30m',options:{temperature:0,num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:retrySignal});
+      const retry=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:prep.model,messages:[{role:'system',content:system+'\nRe-translate from the original only. Carefully preserve actor, recipient, verb tense, negations, numbers, dates, emojis and exact meaning. Do not embellish.'},{role:'user',content:legacyPrepared.text}],stream:false,keep_alive:'30m',options:{temperature:0,num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:retrySignal});
       if(id!==version)return;
       if(retry.ok){const data=await retry.json();if(id!==version)return;if(data.done&&data.done_reason!=='length'&&typeof data.message?.content==='string'&&data.message.content.trim()){
-       const candidate=chatStyle.finishChatInput(original,data.message.content,prepared,actualFrom,actualTo);
-       if(chatStyle.acceptQualityRetry(refined,candidate)){refined=candidate;retryAccepted=true;}
+       const candidate=hybrid?chatStyle.finishUnified(original,data.message.content,{...legacyPrepared,suffix:''},actualFrom,actualTo,prep.profilePrefs,style):chatStyle.finishChatInput(original,data.message.content,prepared,actualFrom,actualTo);
+       if(chatStyle.acceptUnifiedRetry(refined,candidate)){refined=candidate;retryAccepted=true;}
       }}
      }catch(e){if(id!==version||thisController.signal.aborted)return;/* retain first result and warning */}
      retryMs=performance.now()-retryStart;
     }
     if(id!==version)return;
-    ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent=refined.notices.length?'Translation ready · Review':retryAccepted?'Translation ready · Rechecked':hybrid?'Translation ready · Hybrid beta':'Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=(hybrid?'TranslateGemma 4B · ': 'Gemma 3 · ')+chatStyle.performanceLabel(authMs,stats,first)+(retryMs===null?'':' | Quality retry: '+(retryMs/1000).toFixed(2)+' s ('+(retryAccepted?'accepted':'review first result')+')');
+    ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent=refined.notices.length?'Translation ready · Review':retryAccepted?'Translation ready · Rechecked':hybrid?'Translation ready · Unified':'Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=(hybrid?'TranslateGemma 4B · ': 'Gemma 3 · ')+chatStyle.performanceLabel(authMs,stats,first)+(retryMs===null?'':' | Quality retry: '+(retryMs/1000).toFixed(2)+' s ('+(retryAccepted?'accepted':'review first result')+')');
   }catch(e){if(id!==version)return;complete=false;ui.copy.disabled=true;ui.status.textContent=ui.result.value?'Incomplete result':'Not translated';notice(e.name==='AbortError'?'Translation canceled.':e.message||'Connection error.');}
   finally{if(id===version){running=false;controller=null;updateRunning();}}
 }

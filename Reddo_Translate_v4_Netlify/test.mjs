@@ -324,3 +324,24 @@ test('V8 preserves observed subject and numbers, flags errors rather than initia
  const p=hybridPrepare(s,'en','es-MX','local');const r=finishHybrid(s,out,p,'en','es-MX',null);assert.equal(r.text,want);assert.deepEqual(r.notices,[]);
  }
 });
+
+import {unifiedRoute,unifiedMessages,unifiedPrepare,finishUnified,unifiedRetry,acceptUnifiedRetry} from './public/chat-style.mjs';
+test('unified routes explicit cross-language pairs across registers and keeps auto and same-language fallback',()=>{
+ for(const code of Object.keys(languages).filter(x=>x.startsWith('es-')))for(const en of ['en','en-US','en-GB']){assert.equal(unifiedRoute(en,code,'hello'),true);assert.equal(unifiedRoute(code,en,'hola'),true);}
+ for(const [a,b,s,i] of [['auto','en','hola',true],['es-MX','es-AR','hola',true],['en','es-AR','hi',false],['en','es-AR','a'.repeat(2201),true]])assert.equal(unifiedRoute(a,b,s,i),false);
+});
+test('unified uses the documented prompt in both directions and maps regional subcodes',()=>{
+ assert.match(unifiedMessages('hola','es-CO-paisa','en-US')[0].content,/Spanish \(es-CO\) to English \(en-US\)/);
+ assert.match(unifiedMessages('hello','en','es-419')[0].content,/English \(en\) to Spanish \(es\)/);
+});
+test('unified flags known benchmark hallucination and pluralization',()=>{
+ for(const [s,o] of [["I didn't forget about you",'No he olvidado tu nombre'],['I was thinking about you all day','Pensaba en todos ustedes todo el día'],["I'll call you in 15 minutes",'Me llamo en 15 minutos']])assert.ok(unifiedRetry(finishUnified(s,o,unifiedPrepare(s,'en','es-MX','local'),'en','es-MX',null,'local').notices));
+});
+test('unified reverse normalizes a clear Argentine idiom and restores trailing reaction',()=>{
+ const s='bancame un toque, recién llegué a casa jajaja',p=unifiedPrepare(s,'es-AR','en','local');assert.equal(p.text,'espera un momento, recién llegué a casa');assert.equal(p.suffix,' haha');assert.equal(finishUnified(s,'Wait a moment, I just got home.',p,'es-AR','en',null,'local').text,'wait a moment, i just got home haha');
+});
+test('unified respects literal input and checks applicable profile glossary and avoid entries',()=>{
+ const s='Are you serious?',p=unifiedPrepare(s,'en','es-AR','literal');assert.equal(p.text,s);assert.equal(p.format,false);
+ const r=finishUnified(s,'¿De verdad?',p,'en','es-AR',{glossary:'Are you serious? = ¿Posta?',avoid:'de verdad'},'literal');assert.ok(unifiedRetry(r.notices));
+ const good=finishUnified(s,'¿Posta?',p,'en','es-AR',{glossary:'Are you serious? = ¿Posta?',avoid:'de verdad'},'literal');assert.equal(acceptUnifiedRetry(r,good),true);
+});
