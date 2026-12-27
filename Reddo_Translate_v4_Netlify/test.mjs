@@ -335,7 +335,7 @@ test('unified uses the documented prompt in both directions and maps regional su
  assert.match(unifiedMessages('hello','en','es-419')[0].content,/English \(en\) to Spanish \(es\)/);
 });
 test('unified flags known benchmark hallucination and pluralization',()=>{
- for(const [s,o] of [["I didn't forget about you",'No he olvidado tu nombre'],['I was thinking about you all day','Pensaba en todos ustedes todo el día'],["I'll call you in 15 minutes",'Me llamo en 15 minutos']])assert.ok(unifiedRetry(finishUnified(s,o,unifiedPrepare(s,'en','es-MX','local'),'en','es-MX',null,'local').notices));
+ for(const [s,o] of [["I didn't forget about you yesterday",'No he olvidado tu nombre ayer'],['I was thinking about you all day','Pensaba en todos ustedes todo el día'],["I'll call you in 15 minutes",'Me llamo en 15 minutos']])assert.ok(unifiedRetry(finishUnified(s,o,unifiedPrepare(s,'en','es-MX','local'),'en','es-MX',null,'local').notices));
 });
 test('unified reverse normalizes a clear Argentine idiom and restores trailing reaction',()=>{
  const s='bancame un toque, recién llegué a casa jajaja',p=unifiedPrepare(s,'es-AR','en','local');assert.equal(p.text,'espera un momento, recién llegué a casa');assert.equal(p.suffix,' haha');assert.equal(finishUnified(s,'Wait a moment, I just got home.',p,'es-AR','en',null,'local').text,'wait a moment, i just got home haha');
@@ -344,4 +344,35 @@ test('unified respects literal input and checks applicable profile glossary and 
  const s='Are you serious?',p=unifiedPrepare(s,'en','es-AR','literal');assert.equal(p.text,s);assert.equal(p.format,false);
  const r=finishUnified(s,'¿De verdad?',p,'en','es-AR',{glossary:'Are you serious? = ¿Posta?',avoid:'de verdad'},'literal');assert.ok(unifiedRetry(r.notices));
  const good=finishUnified(s,'¿Posta?',p,'en','es-AR',{glossary:'Are you serious? = ¿Posta?',avoid:'de verdad'},'literal');assert.equal(acceptUnifiedRetry(r,good),true);
+});
+
+test('V8.1 recognizes explicit simple forget-person clauses and only repairs known substitutions',()=>{
+ const fixtures=[
+  ["nooooo bby i didn't forget about youuu",'No he olvidado tu nombre','es-MX','nooooo bby no me olvidé de tiii'],
+  ["i didn't forget about youuu",'No te he olvidado','es-MX','no me olvidé de tiii'],
+  ["I did not forget about you",'No he olvidado tu nombre','es-AR','No me olvidé de vos'],
+  ["you didn't forget about me",'No olvidaste mi nombre','es-CL','no te olvidaste de mí']];
+ for(const [s,o,to,want] of fixtures){const r=finishUnified(s,o,unifiedPrepare(s,'en',to,'local'),'en',to,null,'local');assert.equal(r.text,want);assert.deepEqual(r.notices,[]);}
+ for(const [s,o] of [["i didn't forget about your name",'no olvidé tu nombre'],["i didn't forget about you because i remember your name",'no olvidé tu nombre porque recuerdo tu nombre']])assert.equal(finishUnified(s,o,unifiedPrepare(s,'en','es-MX','local'),'en','es-MX',null,'local').text,o);
+ const s="i didn't forget about you yesterday",o='no he olvidado tu nombre ayer';assert.ok(unifiedRetry(finishUnified(s,o,unifiedPrepare(s,'en','es-MX','local'),'en','es-MX',null,'local').notices));
+});
+test('V8.1 resolves unambiguous singular self-reference with profile gender even when intensifier is stretched',()=>{
+ for(const [s,o,to,gender,want] of [
+  ["heyyyy bby i'm soooo tired today 😭😭",'Estoy muy cansado/a hoy','es-MX','feminine','holaaaa bby estoy muuuuy cansada hoy 😭😭'],
+  ["i'm really worried",'Estoy preocupado(a)','es-AR','feminine','estoy preocupada'],
+  ["i am very ready",'Estoy muy lista/o','es-CL','masculine','estoy muy listo']]){
+  const r=finishUnified(s,o,unifiedPrepare(s,'en',to,'local'),'en',to,{gender},'local');assert.equal(r.text,want);assert.deepEqual(r.notices,[]);
+ }
+ const s='you are tired',p=unifiedPrepare(s,'en','es-MX','local');assert.equal(finishUnified(s,'estás cansado',p,'en','es-MX',{gender:'feminine'},'local').text,'estás cansado');
+ const q="i'm tired and my brother is tired",pq=unifiedPrepare(q,'en','es-MX','local');assert.equal(finishUnified(q,'estoy cansado y mi hermano está cansado',pq,'en','es-MX',{gender:'feminine'},'local').text,'estoy cansado y mi hermano está cansado');
+});
+test('V8.1 preserves a single terminal expressive run without inventing a negation warning for common shorthand',()=>{
+ for(const [s,o,want] of [['idk bby maybe we can talk later??','No sé, cariño, quizás podamos hablar más tarde.','no sé, bby, quizás podamos hablar más tarde??'],['idc maybe tomorrow??','No me importa, quizá mañana.','no me importa, quizá mañana??'],['maybe we can go later??','Tal vez podemos ir más tarde.','tal vez podemos ir más tarde??'],['that is amazing!!','Eso es increíble.','eso es increíble!!']]){
+  const r=finishUnified(s,o,unifiedPrepare(s,'en','es-MX','local'),'en','es-MX',null,'local');assert.equal(r.text,want);assert.deepEqual(r.notices,[]);
+ }
+ assert.match(semanticReview('idk what to do','sé qué hacer','en','es-MX').join(),/negation/);
+ const s='really?? why???',p=unifiedPrepare(s,'en','es-MX','local');assert.equal(finishUnified(s,'en serio por qué',p,'en','es-MX',null,'local').text,'en serio por qué');
+});
+test('V8.1 never stretches an unaccented possessive as the translation of youuu',()=>{
+ const r=preserveChatStyle('thinking about youuu','pensando en tu nombre','en','es-MX');assert.equal(r.text,'pensando en tu nombre');
 });

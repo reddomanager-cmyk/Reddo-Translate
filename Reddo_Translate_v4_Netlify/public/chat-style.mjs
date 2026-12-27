@@ -93,7 +93,7 @@ export function preserveChatStyle(source,result,from,to){
   // A counterpart must be unique in both source and output; skip competing expressions.
   const candidates=map[st.base].map(fold);if(sw.filter(w=>nicknameBase(w.word)===st.base).length!==1)continue;
   if(nickSource.test(st.base)&&sourceNicks.length!==1)continue;
-  const target=words(out).filter(w=>candidates.includes(nicknameBase(w.word)));
+  const target=words(out).filter(w=>candidates.includes(nicknameBase(w.word))&&!(isEn(from)&&isEs(to)&&st.base==='you'&&/^tu+$/i.test(w.word)));
   if(target.length!==1)continue;
   const t=target[0];if(stretchInfo(t.word))continue;
   // Avoid guessing at multiword phrases, proper names or non-final emphasis.
@@ -181,6 +181,13 @@ function guardMeaning(original,translated,prepared,from,to){
 // Restore lost repeated terminal marks only if source and output have the same
 // sequence of pure question/exclamation runs. Mixed or unmatched signs are reviewed.
 function restorePunctuation(source,result){
+ // A single terminal expressive run is a chat marker; restore it even when the
+ // model converted a tentative question into a statement. Do not move interior signs.
+ const end=source.trimEnd().match(/([?]{2,}|[!]{2,})$/);
+ if(end&&!/[!?¿¡]/.test(source.trimEnd().slice(0,end.index))&&!/[!?¿¡]/.test(result)&&!/["“”`<>@#\r\n]|https?:|www\./i.test(source)&&!/["“”`<>@#\r\n]|https?:|www\./i.test(result)&&/\p{L}[\p{L}\p{M}\p{N} .…]*$/u.test(result.trimEnd())){
+  return result.trimEnd().replace(/[.…]+$/u,'')+end[0];
+ }
+
  const a=[...source.matchAll(/[!?]+/g)],b=[...result.matchAll(/[!?]+/g)];
  if(a.length!==b.length||!a.every((m,i)=>/^!+$|^\?+$/.test(m[0])&&/^!+$|^\?+$/.test(b[i][0])&&m[0][0]===b[i][0][0]))return result;
  let out=result;
@@ -239,7 +246,8 @@ export function semanticReview(source,result,from,to){
  if(JSON.stringify(numbers(source))!==JSON.stringify(numbers(result)))notices.push('Check number counts or times.');
  if(!forward&&!reverse)return notices;
  const en=forward?a:b,es=forward?b:a;
- if(enNegative.test(en)!==esNegative.test(es))notices.push('Check meaning: possible negation change.');
+ const negAbbrev=/^(?:idk|idc|dunno)\b/i.test(en)&&!/["“”`<>@#]|https?:|www\.|\b(?:means?|meaning|stands for|spelling|word|acronym)\b/i.test(en);
+ if((enNegative.test(en)||negAbbrev)!==esNegative.test(es))notices.push('Check meaning: possible negation change.');
  // These lexical signals are intentionally warnings: paraphrases can be legitimate.
  for(const [e,s] of timePairs){const er=new RegExp('\\b'+e+'\\b','i'),sr=new RegExp('\\b'+s+'\\b','i');if(er.test(en)!==sr.test(es))notices.push('Check meaning: time reference '+e+'.');}
  for(const [label,e1,e2,s2,s1] of relationRules){
@@ -266,7 +274,7 @@ export function finishChatInput(original,translated,prepared,from,to){
  if(prepared.format&&!/[!¡]/.test(original)&&/[!¡]/.test(refined.text))refined.notices.push('Check punctuation: exclamation added.');
  if(prepared.format&&original.includes('!!')&&!refined.text.includes('!!'))refined.notices.push('Check repeated exclamation marks.');
  if(prepared.format&&original.includes('??')&&!refined.text.includes('??'))refined.notices.push('Check repeated question marks.');
- if(isEn(from)&&isEs(to)&&words(original).some(w=>stretchInfo(w.word)?.base==='you')&&!words(refined.text).some(w=>['ti','vos','tu','usted'].includes(stretchInfo(w.word)?.base)))refined.notices.push('Check expressive spelling: emphasis on you may be missing.');
+ if(isEn(from)&&isEs(to)&&words(original).some(w=>stretchInfo(w.word)?.base==='you')&&!words(refined.text).some(w=>['ti','vos','tu','usted'].includes(stretchInfo(w.word)?.base)&&!/^tu+$/i.test(w.word)))refined.notices.push('Check expressive spelling: emphasis on you may be missing.');
  const emoji=protectEmoji(original,refined.text);
  refined.text=emoji.text;refined.notices.push(...emoji.notices,...semanticReview(original,refined.text,from,to));
  refined.notices=[...new Set(refined.notices)];
@@ -337,10 +345,10 @@ export function finishHybrid(original,translated,p,from,to,prefs){
   const alias=to==='es-AR'?'¿posta?':to==='es-MX'?'¿es neta?':null;
   if(serious&&question&&alias&&!prefs?.avoid?.trim()&&!prefs?.glossary?.trim()&&!prefs?.notes?.trim())body=caseLike(alias,question[0])+body.slice(question[0].length);
   // A gender change is safe only for a recognized singular first-person state.
-  const self=p.text.match(/^i(?: am|'m)\s+(?:(?:very|so|really)\s+)?(tired|busy|ready|happy|alone|bored|worried|excited)(?:\b)/i);
+  const self=p.text.match(/^i(?: am|['’]m)\s+(?:(?:very|so+|really|quite|too)\s+)?(tired|busy|ready|happy|alone|bored|worried|excited)(?:\b)/i);
   const adj={tired:'cansad',busy:'ocupad',ready:'list',happy:'content',alone:'sol',bored:'aburrid',worried:'preocupad',excited:'emocionad'};
   if(self&&['feminine','masculine'].includes(prefs?.gender)&&!/[;\n]|\b(?:and|or|but)\b/i.test(p.text)){
-   const stem=adj[self[1].toLowerCase()];const match=body.match(new RegExp('^(?:(?:yo\\s+)?estoy\\s+(?:(?:muy|tan|re|realmente)\\s+)?)('+stem+'[oa])\\b','iu'));
+   const stem=adj[self[1].toLowerCase()];const match=body.match(new RegExp('^(?:(?:yo\\s+)?estoy\\s+(?:(?:mu+y|ta+n|re|realmente|bastante|demasiado)\\s+)?)('+stem+'(?:o/a|a/o|o\\(a\\)|a\\(o\\)|[oa]))(?=\\s|[,.!?]|$)','iu'));
    if(match)body=body.slice(0,match[0].length-match[1].length)+caseLike(stem+(prefs.gender==='feminine'?'a':'o'),match[1])+body.slice(match[0].length);
   }
   // Remove an added final period only in chat with no source terminal punctuation.
@@ -354,7 +362,7 @@ export function finishHybrid(original,translated,p,from,to,prefs){
  if(p.format&&original.includes('!!')&&!refined.text.includes('!!'))refined.notices.push('Check repeated exclamation marks.');
  if(p.format&&!/[!¡]/.test(original)&&/[!¡]/.test(refined.text))refined.notices.push('Check punctuation: exclamation added.');
  if(p.format&&!/[?¿]/.test(original)&&/[?¿]/.test(refined.text))refined.notices.push('Check punctuation: question added.');
- if(words(original).some(w=>stretchInfo(w.word)?.base==='you')&&!words(refined.text).some(w=>['ti','vos','tu','usted'].includes(stretchInfo(w.word)?.base)))refined.notices.push('Check expressive spelling: emphasis on you may be missing.');
+ if(words(original).some(w=>stretchInfo(w.word)?.base==='you')&&!words(refined.text).some(w=>['ti','vos','tu','usted'].includes(stretchInfo(w.word)?.base)&&!/^tu+$/i.test(w.word)))refined.notices.push('Check expressive spelling: emphasis on you may be missing.');
  return {...refined,notices:[...new Set(refined.notices)]};
 }
 
@@ -400,7 +408,25 @@ function preferenceWarnings(source,result,prefs){
  for(const term of (prefs.avoid||'').split(/[,;\n]/).map(x=>x.trim()).filter(Boolean))if(phraseContains(result,term))out.push('Check profile: avoided expression.');
  return [...new Set(out)];
 }
+// A simple explicit person-object clause has a safe local repair when the
+// model replaces that person with their name, or loses the emphatic pronoun.
+function repairForgetPerson(prepared,translated,from,to){
+ if(!prepared.format||!isEn(from)||!isEs(to))return translated;
+ const m=prepared.text.trim().match(/^(i|you)\s+(did not|didn['’]t)\s+forget about\s+(you+|u|me)([.!]*)$/i);
+ if(!m)return translated;
+ const first=m[1].toLowerCase()==='i',object=m[3].toLowerCase();
+ if((first&&!/^(?:you+|u)$/.test(object))||(!first&&object!=='me'))return translated;
+ const body=fold(translated.trim());
+ const hallucination=first?/^(?:yo )?no (?:he olvidado|olvide) (?:tu|su) nombre[.!]*$/:/^(?:tu |vos )?no (?:has olvidado|olvidaste) mi nombre[.!]*$/;
+ const direct=first?/^(?:yo )?no (?:te he olvidado|te olvide|me he olvidado de ti|me he olvidado de vos|me olvide de ti|me olvide de vos)[.!]*$/:/^(?:tu |vos )?no (?:me has olvidado|me olvidaste|te olvidaste de mi)[.!]*$/;
+ if(!hallucination.test(body)&&!direct.test(body))return translated;
+ const emphatic=first&&/you{3,}/i.test(object);
+ if(!hallucination.test(body)&&!emphatic)return translated;
+ const pronoun=['es-AR','es-UY','es-CO-paisa','es-PY'].includes(to)?'vos':'ti';
+ return caseLike(first?'no me olvidé de '+pronoun:'no te olvidaste de mí',prepared.text)+m[4];
+}
 export function finishUnified(original,translated,p,from,to,prefs,style){
+ translated=repairForgetPerson(p,translated,from,to);
  const r=finishHybrid(original,translated,p,from,to,prefs);
  if(p.format&&isEn(from)&&isEs(to)){
   // Restore a single explicit intensifier when its corresponding translation is clear.
