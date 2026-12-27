@@ -13,5 +13,5 @@ export async function prepare(req,env=process.env,fetchImpl=fetch){
  if(x.kind==='analyze')return json(200,{model,system:analysisPrompt});
  let {from,to,style,profileId}=x,extra='';
  if(profileId){try{const p=await getProfile(profileId,access.workerId,env,fetchImpl);if(!p)return json(404,{error:'Profile not found.'});to=p.dialect;style=p.style;extra=profilePrompt(p);}catch{return json(503,{error:'Could not load profile.'});}}
- return json(200,{model,system:promptFor(from,to,style)+extra+'\nIf the source uses lol as laughter, render it as natural local laughter. Never add emojis absent from the source. Examples are conditional, not text to include.'});
+ return json(200,{model,system:promptFor(from,to,style)+extra});
 }

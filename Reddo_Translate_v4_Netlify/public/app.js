@@ -3,17 +3,31 @@ const ui=Object.fromEntries(['access','from','to','swap','source','result','past
 const get=(storage,k,f='')=>{try{return storage.getItem(k)??f;}catch{return f;}};
 const set=(storage,k,v)=>{try{storage.setItem(k,v);}catch{}};
 let engineConnected=false,engineModel="gemma3:4b",checkingAccess=false;
+const AUTO_DELAY=750;
 let code=get(sessionStorage,'red_v3_code'),ready=false,timer,controller,version=0,running=false,complete=false;
 const preferences=()=>{for(const key of ['from','to','style'])set(localStorage,'red_v2_'+key,ui[key].value);set(localStorage,'red_auto',String(ui.auto.checked));};
 const notice=message=>{ui.notice.hidden=!message;ui.notice.textContent=message||'';};
 function setEngine(ok,hint){engineConnected=ok;$('engineState').textContent=ok?'Local engine connected':'Local engine not connected';$('engineHint').textContent=hint||(ok?'Gemma 3 4B · running on this computer':'Install Ollama and the model, then connect.');$('connectEngine').textContent=ok?'Reconnect engine':'Connect local engine';}
 const localFetch=(path,options={})=>fetch('http://127.0.0.1:11434'+path,{...options,targetAddressSpace:'loopback',cache:'no-store',credentials:'omit'});
 async function prepareLocal(settings,signal){const r=await fetch('/api/prepare',{method:'POST',headers:{'Content-Type':'application/json','X-Worker-Code':code},body:JSON.stringify(settings),cache:'no-store',signal});const d=await r.json().catch(()=>({}));if(r.status===401){logout();ui.loginError.textContent=d.error||'Access revoked.';}if(!r.ok)throw Error(d.error||'Authorization failed.');return d;}
-$('connectEngine').addEventListener('click',async()=>{if(!code){openAccess();return;}const b=$('connectEngine');b.disabled=true;try{const r=await localFetch('/api/tags',{signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();const data=await r.json();if(!data.models?.some(m=>m.name===engineModel||m.model===engineModel)){setEngine(false,'Model missing. Run the local engine installer.');return;}setEngine(true);if(ui.source.value.trim())changed();}catch{setEngine(false,'Open Ollama, allow local network access in your browser and run the installer if needed. Use updated Chrome or Edge.');}finally{b.disabled=!code;}});
+$('connectEngine').addEventListener('click',async()=>{
+ if(!code){openAccess();return;}
+ const b=$('connectEngine'),currentCode=code;b.disabled=true;
+ try{
+  const r=await localFetch('/api/tags',{signal:AbortSignal.timeout(8000)});if(!r.ok)throw Error();
+  const data=await r.json();if(code!==currentCode)return;
+  if(!data.models?.some(m=>m.name===engineModel||m.model===engineModel)){setEngine(false,'Model missing. Run the local engine installer.');return;}
+  setEngine(false,'Loading the local model into memory…');b.textContent='Loading engine…';
+  const warm=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:engineModel,messages:[],stream:false,keep_alive:'30m'}),signal:AbortSignal.timeout(90000)});
+  if(!warm.ok)throw Error();const loaded=await warm.json();if(loaded.error||!loaded.done)throw Error();
+  if(code!==currentCode)return;setEngine(true);if(ui.source.value.trim())changed();
+ }catch{if(code===currentCode)setEngine(false,'Could not load the model. Open Ollama and reconnect. Check browser local network permission.');}
+ finally{b.disabled=!code;}
+});
 function openAccess(){ui.code.value=code;if(!ui.dialog.open)ui.dialog.showModal();ui.code.focus();}
 function stop(){clearTimeout(timer);version++;controller?.abort();controller=null;running=false;ui.translate.textContent='Translate →';}
 function reset(){stop();complete=false;ui.result.value='';ui.copy.disabled=true;ui.elapsed.textContent='';ui.status.textContent='Ready';notice('');}
-function changed(){reset();ui.count.textContent=`${ui.source.value.length} / 8000`;preferences();updateQuick();if(ready&&engineConnected&&code&&ui.auto.checked&&ui.source.value.trim())timer=setTimeout(translate,400);}
+function changed(){reset();ui.count.textContent=`${ui.source.value.length} / 8000`;preferences();updateQuick();if(ready&&engineConnected&&code&&ui.auto.checked&&ui.source.value.trim())timer=setTimeout(translate,AUTO_DELAY);}
 function updateQuick(){for(const el of ui.quick.children)el.classList.toggle('selected',el.dataset.id===ui.to.value);}
 function updateRunning(){ui.translate.textContent=running?'Cancel ×':'Translate →';}
 async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notice('Type or paste a message first.');return;}if(!ready){notice('The administrator has not configured the engine yet.');return;}if(!code){openAccess();return;}if(!engineConnected){notice('Connect your local engine first.');return;}
@@ -30,7 +44,7 @@ async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notic
   }catch(e){if(id!==version)return;complete=false;ui.copy.disabled=true;ui.status.textContent=ui.result.value?'Incomplete result':'Not translated';notice(e.name==='AbortError'?'Translation canceled.':e.message||'Connection error.');}
   finally{if(id===version){running=false;controller=null;updateRunning();}}
 }
-ui.source.addEventListener('input',changed);ui.from.addEventListener('change',changed);for(const x of [ui.to,ui.style])x.addEventListener('change',()=>{clearSelection();changed();});ui.auto.addEventListener('change',()=>{preferences();clearTimeout(timer);if(ui.auto.checked&&ui.source.value.trim()&&ready&&engineConnected&&code&&!complete&&!running)timer=setTimeout(translate,400);});
+ui.source.addEventListener('input',changed);ui.from.addEventListener('change',changed);for(const x of [ui.to,ui.style])x.addEventListener('change',()=>{clearSelection();changed();});ui.auto.addEventListener('change',()=>{preferences();clearTimeout(timer);if(ui.auto.checked&&ui.source.value.trim()&&ready&&engineConnected&&code&&!complete&&!running)timer=setTimeout(translate,AUTO_DELAY);});
 ui.translate.addEventListener('click',()=>{if(running){stop();ui.status.textContent='Canceled';ui.copy.disabled=true;return;}translate();});
 ui.clear.addEventListener('click',()=>{ui.source.value='';changed();ui.source.focus();});
 ui.paste.addEventListener('click',async()=>{try{ui.source.value=(await navigator.clipboard.readText()).slice(0,8000);changed();ui.source.focus();}catch{ui.source.focus();notice('Use Ctrl+V or long-press to paste.');}});
