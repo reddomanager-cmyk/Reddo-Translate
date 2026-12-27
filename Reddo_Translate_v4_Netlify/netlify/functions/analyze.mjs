@@ -1,3 +1,2 @@
-import {analyze} from '../../lib/api.mjs';
-export default req=>analyze(req);
+export default ()=>Response.json({error:'Use the local engine on the Reddo website.'},{status:410,headers:{'Cache-Control':'no-store'}});
 export const config={path:'/api/analyze'};

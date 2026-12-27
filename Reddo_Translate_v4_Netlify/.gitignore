@@ -1,0 +1,7 @@
+.env
+node_modules/
+*.log
+
+.netlify/
+.env.*
+!.env.example

@@ -1,1 +1,12 @@
-{"name":"reddo-translator","version":"4.0.0","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"test":"node --test test.mjs"}}
+{
+  "name": "reddo-translator",
+  "version": "6.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test.mjs"
+  }
+}
