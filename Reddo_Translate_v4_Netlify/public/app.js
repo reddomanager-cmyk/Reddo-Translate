@@ -36,18 +36,19 @@ async function translate(){clearTimeout(timer);if(!ui.source.value.trim()){notic
     const prep=await prepareLocal({kind:'translate',from:ui.from.value,to:ui.to.value,style:ui.style.value,profileId:$('profile').value||null},thisController.signal);
     if(id!==version)return;
     const authMs=performance.now()-start;
-    const chatStyle=await import('/chat-style.mjs?v=65');
+    const chatStyle=await import('/chat-style.mjs?v=67');
     if(id!==version)return;
     const actualTo=prep.to||ui.to.value,actualFrom=ui.from.value;
     const instant=chatStyle.fastChat(original,actualFrom,actualTo,prep.style||ui.style.value,!!$('profile').value);
     if(instant!==null){ui.result.value=instant;complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready · Quick match';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,{},null,true);return;}
-    const system=prep.system+chatStyle.localChatHints(original,actualFrom,actualTo);
-    const response=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:prep.model,messages:[{role:'system',content:system},{role:'user',content:original}],stream:true,keep_alive:'30m',options:{temperature:0,num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:thisController.signal});
+    const prepared=chatStyle.normalizeChatInput(original,actualFrom,actualTo,prep.style||ui.style.value);
+    const system=prep.system+(prepared.stable?'':chatStyle.localChatHints(original,actualFrom,actualTo));
+    const response=await localFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:prep.model,messages:[{role:'system',content:system},{role:'user',content:prepared.text}],stream:true,keep_alive:'30m',options:{temperature:0,num_predict:Math.min(4096,Math.max(128,Math.ceil(original.length*1.5)+80))}}),signal:thisController.signal});
     if(!response.ok||!response.body)throw Error('Local engine error ('+response.status+'). Check Ollama and reconnect.');
     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
     const line=raw=>{if(!raw.trim()||done)return;const data=JSON.parse(raw);if(data.error)throw Error('Ollama could not complete translation.');if(data.message?.content){if(first===null)first=performance.now()-start;ui.result.value+=data.message.content;ui.status.textContent='Receiving translation…';}if(data.done){if(data.done_reason==='length')throw Error('Translation reached its output limit. Try shorter text.');stats=data;done=true;}};
     try{while(!done){const {value,done:ended}=await reader.read();if(id!==version)return;if(ended){buffer+=decoder.decode();if(buffer.trim())line(buffer);break;}buffer+=decoder.decode(value,{stream:true});let idx;while((idx=buffer.indexOf('\n'))>=0){line(buffer.slice(0,idx));buffer=buffer.slice(idx+1);}}}finally{await reader.cancel().catch(()=>{});}
-    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');const refined=chatStyle.preserveChatStyle(original,ui.result.value,actualFrom,actualTo);ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,stats,first);
+    if(id!==version)return;if(!done||!ui.result.value.trim())throw Error('Translation did not finish.');const refined=chatStyle.finishChatInput(original,ui.result.value,prepared,actualFrom,actualTo);ui.result.value=refined.text;if(refined.notices.length)notice(refined.notices.join(' '));complete=true;ui.copy.disabled=false;ui.status.textContent='Translation ready';ui.elapsed.textContent=`${((performance.now()-start)/1000).toFixed(2)} s`;ui.elapsed.title=chatStyle.performanceLabel(authMs,stats,first);
   }catch(e){if(id!==version)return;complete=false;ui.copy.disabled=true;ui.status.textContent=ui.result.value?'Incomplete result':'Not translated';notice(e.name==='AbortError'?'Translation canceled.':e.message||'Connection error.');}
   finally{if(id===version){running=false;controller=null;updateRunning();}}
 }

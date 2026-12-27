@@ -104,3 +104,40 @@ export function preserveChatStyle(source,result,from,to){
  if(isEs(to)&&/\btight[ -]ass\b/i.test(source)&&/\basco\b/i.test(out)&&!/\b(?:disgust|gross|nasty|repuls)\w*/i.test(source))notices.push('Check idiomatic meaning.');
  return {text:out,notices};
 }
+
+// Stable system prefix + local normalization for clearly informal English chat.
+// Do not rewrite quotations, identifiers, links or apparent discussions of words.
+export function normalizeChatInput(source,from,to,style){
+ const passthrough={text:source,prefix:'',stable:false};
+ if(!isEn(from)||!isEs(to)||style!=='local')return passthrough;
+ const base={...passthrough,stable:true};
+ if(source.length>1000||/[\r\n"“”‘’`<>@#]|https?:|www\.|\b(?:means?|meaning|stands for|abbreviation|acronym|initials|spelling|called|word|letters|nurse|registered nurse|code|username)\b/i.test(source))return base;
+ let text=source.trim(),prefix='';
+ // Only detach an explicit greeting/vocative before an independently translatable question.
+ const lead=text.match(/^(?:(he(y{3,}))\s+)?(bby)[, ]+((?:wyd|wya|wdym|how|what|where|when|why|did|do|does|are|is|can|could|will|would|have|has|you|u)\b[\s\S]*)$/i);
+ if(lead&&/\?/.test(lead[4])){
+  const hello=lead[1]?caseLike('hol'+'a'.repeat(lead[2].length),lead[1])+' ':'';
+  prefix=hello+lead[3]+' ';text=lead[4];
+ }else{
+  // Preserve a stretched interjection as chat spelling (not an identifier).
+  const omg=text.match(/^(omg{3,})([ ,!]+)(?=no way\b|are (?:you|u)\b|really\b|what\b)/i);
+  if(omg){prefix=omg[1]+omg[2];text=text.slice(omg[0].length);}
+ }
+ // Expand common unambiguous chat shorthand, preserving punctuation around it.
+ text=text.replace(/\bwyd\s+rn\b/gi,'what are you doing right now')
+  .replace(/\b(?:wdym|wydm|wym)\b(?=\s*[?!]|$)/gi,'what do you mean')
+  .replace(/\bwyd\b(?=\s*[?!]|$)/gi,'what are you doing')
+  .replace(/\bwya\b(?=\s*[?!]|$)/gi,'where are you')
+  .replace(/(^|[!?.,]\s+)(idk|idc|brb|lmk|hbu|wbu|omw)\b/gi,(m,sep,key)=>sep+({idk:'I do not know',idc:'I do not care',brb:'be right back',lmk:'let me know',hbu:'how about you',wbu:'what about you',omw:'on my way'}[key.toLowerCase()]))
+  .replace(/\b(are|do|did|can|could|will|would|have|miss|love|see|tell|thank) u\b/gi,'$1 you');
+ if(!text.trim()||text.length>4000)return base;
+ return {text,prefix,stable:true,format:true};
+}
+export function finishChatInput(original,translated,prepared,from,to){
+ let result=prepared.prefix?translated.trim():translated;
+ if(prepared.prefix)result=prepared.prefix+result;
+ const refined=preserveChatStyle(original,result,from,to);
+ if(prepared.format&&original===original.toLowerCase())refined.text=refined.text.toLowerCase();
+ if(prepared.format&&!/[.!?…]$/.test(original.trim())&&/[^.]\.$/.test(refined.text))refined.text=refined.text.slice(0,-1);
+ return refined;
+}

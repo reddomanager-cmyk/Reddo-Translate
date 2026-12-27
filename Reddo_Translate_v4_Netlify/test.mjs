@@ -132,3 +132,31 @@ test('timings distinguish network authorization from inference and report absent
 test('compact prepare preserves profile authorization, selected register and compact base',async()=>{
  const r=await prepare(prepareReq({kind:'translate',from:'en',to:'es-AR',style:'local'}),env,async()=>Response.json([authRow]));const d=await r.json();assert.equal(d.style,'local');assert.ok(d.system.length<900);assert.match(d.system,/Preserve every clause/);assert.match(d.system,/tenés/);
 });
+
+import {normalizeChatInput,finishChatInput} from './public/chat-style.mjs';
+test('stable local chat input protects an explicit leading bby and greeting',()=>{
+ const p=normalizeChatInput('heyyyy bby did you sleep well?','en','es-MX','local');
+ assert.equal(p.text,'did you sleep well?');assert.equal(p.prefix,'holaaaa bby ');assert.equal(p.stable,true);
+ assert.equal(finishChatInput('heyyyy bby did you sleep well?','¿Dormiste bien?',p,'en','es-MX').text,'holaaaa bby ¿dormiste bien?');
+});
+test('stable input expands combined shorthand and preserves bby',()=>{
+ const p=normalizeChatInput('bby wyd rn? i miss you','en','es-AR','local');
+ assert.equal(p.text,'what are you doing right now? i miss you');assert.equal(p.prefix,'bby ');
+ assert.equal(finishChatInput('bby wyd rn? i miss you','¿Qué hacés ahora mismo? Te extraño.',p,'en','es-AR').text,'bby ¿qué hacés ahora mismo? te extraño');
+});
+test('stable input expands idk without changing date or rest of source',()=>{
+ const p=normalizeChatInput('idk what to do today, any ideas?','en','es-MX','local');assert.equal(p.text,'I do not know what to do today, any ideas?');
+});
+test('stretched omg interjection is preserved for recognized conversational opening',()=>{
+ const p=normalizeChatInput('omggg no way!! are u serious?','en','es-MX','local');assert.equal(p.prefix,'omggg ');assert.equal(p.text,'no way!! are you serious?');
+ assert.equal(finishChatInput('omggg no way!! are u serious?','No manches!! ¿Neta?',p,'en','es-MX').text,'omggg no manches!! ¿neta?');
+});
+test('normalization avoids quoted terms, links, technical context and other registers',()=>{
+ for(const source of ['what does wdym mean?','https://example.com/wyd','"idk"','idk what a registered nurse does','bby is a username','the word idk','@idk wyd?'])assert.equal(normalizeChatInput(source,'en','es-MX','local').text,source);
+ assert.equal(normalizeChatInput('idk','en','es-MX','literal').text,'idk');assert.equal(normalizeChatInput('idk','auto','es-MX','local').stable,false);
+});
+test('new prompts remain stable for identical profile and settings',async()=>{
+ const settings={kind:'translate',from:'en',to:'es-MX',style:'local',profileId:'company:'+company.id};
+ const mock=async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([company]);
+ const a=await (await prepare(prepareReq(settings),env,mock)).json(),b=await (await prepare(prepareReq(settings),env,mock)).json();assert.equal(a.system,b.system);assert.match(a.system,/No extra greetings, fillers or intensifiers/);
+});
