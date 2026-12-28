@@ -1,0 +1,1 @@
+document.getElementById('copy-setup').addEventListener('click',async()=>{const status=document.getElementById('copy-status');try{await navigator.clipboard.writeText(document.getElementById('mac-command').textContent);status.textContent='Copied. Paste into Terminal.';}catch{status.textContent='Copy the entire command from the box below manually.';}});

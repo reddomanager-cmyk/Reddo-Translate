@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Reddo Translate · Local engine setup</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/engine-setup.css"><script src="/engine-setup.js" defer></script></head><body><header class="top"><div class="brand"><span class="mark">R<span>.</span></span><div><b>reddo<span class="accent">.</span> translate</b><small>TEAM TOOLS</small></div></div><a class="quiet" href="/">Back to translator</a></header><main><section class="intro"><div class="eyebrow"><span class="dot"></span> LOCAL ENGINE SETUP</div><h1>Choose your <span>computer.</span></h1><p>Install both local models once. No public ports or cloud inference required.</p></section><div class="setup-grid"><section class="setup-panel"><h2>Windows</h2><p>Download the Windows installer. Extract the ZIP, quit Ollama if running and follow the included instructions.</p><a class="primary" href="/downloads/Reddo_Local_Engine_Setup.zip?v=81" download>Download Windows ZIP</a></section><section class="setup-panel"><h2>macOS</h2><p>Requires macOS 14 Sonoma or newer. Apple Silicon is recommended; Intel Macs use CPU only. Allow roughly 12 GB of free disk space; 16 GB RAM is recommended.</p><ol><li>Download <a href="https://ollama.com/download/mac" target="_blank" rel="noopener noreferrer">Ollama for macOS</a> and move it to Applications. Open it once and finish the setup prompts.</li><li>Quit Ollama from its menu bar icon. Do not just close its window.</li><li>Open Terminal and paste the complete command below. This replaces the current login session's Ollama host and allowed-origin settings.</li></ol><button id="copy-setup" class="primary" type="button">Copy Mac setup command</button><p id="copy-status" role="status"></p><pre id="mac-command">bash -c &#x27;
+set -e
+if curl --noproxy &quot;*&quot; -fsS --max-time 2 http://127.0.0.1:11434/api/version &gt;/dev/null 2&gt;&amp;1; then
+  echo &quot;Quit Ollama from the menu bar first, then run this command again.&quot;
+  exit 1
+fi
+if [ ! -d /Applications/Ollama.app ]; then
+  echo &quot;Install Ollama in Applications first.&quot;
+  exit 1
+fi
+launchctl setenv OLLAMA_HOST &quot;127.0.0.1:11434&quot;
+launchctl setenv OLLAMA_ORIGINS &quot;https://translate.reddotalent.com,https://reddo-translate.netlify.app&quot;
+open -a /Applications/Ollama.app
+for i in {1..60}; do
+  if curl --noproxy &quot;*&quot; -fsS --max-time 2 http://127.0.0.1:11434/api/version &gt;/dev/null 2&gt;&amp;1; then break; fi
+  sleep 1
+done
+curl --noproxy &quot;*&quot; -fsS --max-time 3 http://127.0.0.1:11434/api/version
+printf &quot;\n&quot;
+CLI=/Applications/Ollama.app/Contents/Resources/ollama
+[ -x &quot;$CLI&quot; ] || CLI=$(command -v ollama)
+export OLLAMA_HOST=127.0.0.1:11434
+&quot;$CLI&quot; pull gemma3:4b
+&quot;$CLI&quot; pull translategemma:4b
+for origin in https://translate.reddotalent.com https://reddo-translate.netlify.app; do
+  curl --noproxy &quot;*&quot; -fsS -D - -o /dev/null -X OPTIONS -H &quot;Origin: $origin&quot; -H &quot;Access-Control-Request-Method: POST&quot; -H &quot;Access-Control-Request-Headers: content-type&quot; http://127.0.0.1:11434/api/chat | tr -d &quot;\r&quot; | grep -iFx &quot;access-control-allow-origin: $origin&quot; || { echo &quot;Origin check failed. Quit Ollama completely and retry.&quot;; exit 1; }
+done
+&quot;$CLI&quot; list
+echo &quot;REDDO ENGINE READY&quot;
+open https://translate.reddotalent.com/
+&#x27;</pre><ol start="4"><li>After <code>REDDO ENGINE READY</code> appears, sign in to Reddo Translate in an updated Chrome or Edge browser. Click Connect local engine and allow local network access if asked.</li><li>After logging out of macOS or restarting the computer, the session settings may be reset. If connection fails, quit Ollama and repeat step 3; existing models do not need to be downloaded again.</li></ol><p>If setup fails, send the terminal error to your administrator. Do not disable security protections or open firewall ports.</p></section></div></main></body></html>
