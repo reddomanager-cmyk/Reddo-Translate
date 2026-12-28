@@ -425,8 +425,56 @@ function repairForgetPerson(prepared,translated,from,to){
  const pronoun=['es-AR','es-UY','es-CO-paisa','es-PY'].includes(to)?'vos':'ti';
  return caseLike(first?'no me olvidé de '+pronoun:'no te olvidaste de mí',prepared.text)+m[4];
 }
+// Apply only linguistically anchored edits. The profile is not evidence about
+// another person's gender or a different clause's subject.
+export function refineProfileLanguage(source,body,from,to,prefs,style,format){
+ if(!format||!isEn(from)||!isEs(to)||/["“”`\r\n]/.test(source))return body;
+ let out=body;
+ const adjective={tired:'cansad',busy:'ocupad',ready:'list',happy:'content',alone:'sol',bored:'aburrid',worried:'preocupad',excited:'emocionad',sick:'enferm',confused:'confundid',surprised:'sorprendid'};
+ if(['feminine','masculine'].includes(prefs?.gender)){
+  const self=[...source.matchAll(/\bi(?: am|['’]m| was)\s+(?:(?:not|very|so+|really|quite|too|super|extremely|a little)\s+)*(tired|busy|ready|happy|alone|bored|worried|excited|sick|confused|surprised)\b/gi)];
+  for(const s of self){
+   const stem=adjective[s[1].toLowerCase()];
+   if(self.filter(x=>x[1].toLowerCase()===s[1].toLowerCase()).length!==1)continue;
+   const past=/^i was/i.test(s[0]);
+   // Group alternatives so every match includes the adjective.
+   const safeRx=new RegExp('\\b(?:'+(past?'estaba|estuve':'estoy')+')\\s+(?:(?:mu+y|ta+n|re|realmente|bastante|demasiado|s[uú]per|un poco|bien)\\s+)*('+stem+'(?:o/a|a/o|o\\(a\\)|a\\(o\\)|[oa]))(?=\\s|[,.;!?]|$)','giu');
+   // Spanish imperfect can refer to another person. Only adjust an explicit yo in past.
+   const hits=[...out.matchAll(safeRx)].filter(m=>!past||/\byo\s*$/i.test(out.slice(0,m.index)));
+   if(hits.length!==1)continue;
+   const m=hits[0],i=m.index+m[0].length-m[1].length;
+   out=out.slice(0,i)+caseLike(stem+(prefs.gender==='feminine'?'a':'o'),m[1])+out.slice(i+m[1].length);
+  }
+ }
+ if(style==='local'&&['es-AR','es-UY','es-CO-paisa'].includes(to)&&/\b(?:you|u)\b/i.test(source)&&!/\b(?:sir|madam|doctor|professor|formal|your honor)\b/i.test(source)&&!/\b(?:usted|ustedes)\b/i.test(out)){
+  const forms={vienes:'venís',prefieres:'preferís',quieres:'querés',tienes:'tenés',puedes:'podés',haces:'hacés',dices:'decís',sabes:'sabés',andas:'andás',necesitas:'necesitás',entiendes:'entendés',vives:'vivís',sientes:'sentís',eres:'sos'};
+  const avoid=(prefs?.avoid||'').split(/[,;\n]/).map(x=>fold(x.trim()));
+  out=out.replace(/\b(vienes|prefieres|quieres|tienes|puedes|haces|dices|sabes|andas|necesitas|entiendes|vives|sientes|eres)\b/giu,m=>avoid.includes(fold(forms[fold(m)]))?m:caseLike(forms[fold(m)],m));
+  // An explicit subject tú and a voseo verb must agree. Do not alter possessive tu.
+  if(/\b(?:venís|preferís|querés|tenés|podés|hacés|decís|sabés|andás|necesitás|entendés|vivís|sentís|sos)\b/iu.test(out))out=out.replace(/\btú\s+(?=(?:venís|preferís|querés|tenés|podés|hacés|decís|sabés|andás|necesitás|entendés|vivís|sentís|sos)\b)/giu,m=>caseLike('vos',m.trim())+' ');
+ }
+ // Only apply a configured equivalent when both source and model output identify
+ // the same complete expression. Leave arbitrary free-form instructions to review.
+ if(style==='local'&&prefs?.glossary){
+  const entries=prefs.glossary.split(/\r?\n/).map(x=>x.match(/^\s*([^=]+?)\s*=\s*([^=]+?)\s*$/u)).filter(Boolean);
+  const groups=[
+   {src:['are you serious','for real'],dst:['de verdad','en serio','es en serio','es neta','neta','posta','es posta'],rx:/^(¿?)(de verdad|en serio|es en serio|es neta|neta|posta|es posta)(\?+)/iu},
+   {src:['wait a second','wait a moment','give me a second'],dst:['espera un segundo','espera un momento','espérame tantito','bancame un toque','bancame un segundo','dame un segundo'],rx:/^(espera un segundo|espera un momento|espérame tantito|bancame un toque|bancame un segundo|dame un segundo)(?=$|[,.!?])/iu}
+  ];
+  for(const g of groups){
+   const entry=entries.find(m=>g.src.includes(phraseNorm(m[1]))&&g.dst.some(v=>phraseNorm(v)===phraseNorm(m[2]))&&g.src.some(v=>phraseNorm(source)===v||phraseNorm(source).startsWith(v+' ')));
+   const hit=out.match(g.rx);if(!entry||!hit)continue;
+   const val=entry[2].trim().replace(/^[¿¡]+|[!?]+$/g,'');
+   if((prefs.avoid||'').split(/[,;\n]/).some(x=>x.trim()&&phraseContains(val,x.trim())))continue;
+   out=out.replace(g.rx,(m,...args)=>g===groups[0]?(args[0]||'¿')+caseLike(val,args[1])+args[2]:caseLike(val,m));
+  }
+ }
+ return out;
+}
+
 export function finishUnified(original,translated,p,from,to,prefs,style){
  translated=repairForgetPerson(p,translated,from,to);
+ translated=refineProfileLanguage(p.text,translated,from,to,prefs,style,p.format);
  const r=finishHybrid(original,translated,p,from,to,prefs);
  if(p.format&&isEn(from)&&isEs(to)){
   // Restore a single explicit intensifier when its corresponding translation is clear.

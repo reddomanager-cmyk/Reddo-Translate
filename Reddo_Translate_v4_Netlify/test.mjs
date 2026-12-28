@@ -364,7 +364,7 @@ test('V8.1 resolves unambiguous singular self-reference with profile gender even
   const r=finishUnified(s,o,unifiedPrepare(s,'en',to,'local'),'en',to,{gender},'local');assert.equal(r.text,want);assert.deepEqual(r.notices,[]);
  }
  const s='you are tired',p=unifiedPrepare(s,'en','es-MX','local');assert.equal(finishUnified(s,'estás cansado',p,'en','es-MX',{gender:'feminine'},'local').text,'estás cansado');
- const q="i'm tired and my brother is tired",pq=unifiedPrepare(q,'en','es-MX','local');assert.equal(finishUnified(q,'estoy cansado y mi hermano está cansado',pq,'en','es-MX',{gender:'feminine'},'local').text,'estoy cansado y mi hermano está cansado');
+ const q="i'm tired and my brother is tired",pq=unifiedPrepare(q,'en','es-MX','local');assert.equal(finishUnified(q,'estoy cansado y mi hermano está cansado',pq,'en','es-MX',{gender:'feminine'},'local').text,'estoy cansada y mi hermano está cansado');
 });
 test('V8.1 preserves a single terminal expressive run without inventing a negation warning for common shorthand',()=>{
  for(const [s,o,want] of [['idk bby maybe we can talk later??','No sé, cariño, quizás podamos hablar más tarde.','no sé, bby, quizás podamos hablar más tarde??'],['idc maybe tomorrow??','No me importa, quizá mañana.','no me importa, quizá mañana??'],['maybe we can go later??','Tal vez podemos ir más tarde.','tal vez podemos ir más tarde??'],['that is amazing!!','Eso es increíble.','eso es increíble!!']]){
@@ -375,4 +375,36 @@ test('V8.1 preserves a single terminal expressive run without inventing a negati
 });
 test('V8.1 never stretches an unaccented possessive as the translation of youuu',()=>{
  const r=preserveChatStyle('thinking about youuu','pensando en tu nombre','en','es-MX');assert.equal(r.text,'pensando en tu nombre');
+});
+
+import {profileDirection} from './public/profile-direction.mjs';
+import {refineProfileLanguage} from './public/chat-style.mjs';
+test('V8.2 profile direction survives swap in either direction',()=>{
+ assert.deepEqual(profileDirection('en','es-MX','es-AR'),{from:'en',to:'es-AR'});
+ assert.deepEqual(profileDirection('es-MX','en','es-AR'),{from:'es-AR',to:'en'});
+ assert.deepEqual(profileDirection('es-AR','en-GB','es-AR'),{from:'es-AR',to:'en-GB'});
+ assert.deepEqual(profileDirection('en','es-AR','es-MX'),{from:'en',to:'es-MX'});
+ assert.deepEqual(profileDirection('auto','es-AR','es-AR'),{from:'en',to:'es-AR'});
+});
+test('V8.2 server authorizes reverse translation while retaining profile and language',async()=>{
+ const r=await prepare(prepareReq({kind:'translate',from:'es-MX',to:'en',style:'natural',profileId:'company:'+company.id}),env,async(url)=>url.includes('/rpc/')?Response.json([authRow]):Response.json([company]));
+ assert.equal(r.status,200);const d=await r.json();assert.equal(d.from,'es-MX');assert.equal(d.to,'en');assert.equal(d.profilePrefs.gender,'feminine');assert.match(d.system,/Spanish \(Mexico\) to English/);
+});
+test('V8.2 compound self-reference adjusts only matched first-person adjective',()=>{
+ const source="i really miss you but i'm super busy right now";
+ const r=finishUnified(source,'te extraño mucho pero estoy muy ocupado ahora mismo',unifiedPrepare(source,'en','es-VE','local'),'en','es-VE',{gender:'feminine'},'local');assert.equal(r.text,'te extraño mucho pero estoy muy ocupada ahora mismo');
+ for(const [s,o,w] of [["i'm busy but you're tired",'estoy ocupado pero estás cansado','estoy ocupada pero estás cansado'],['you are busy and he is tired','estás ocupado y él está cansado','estás ocupado y él está cansado'],["i'm tired and my brother is tired",'estoy cansado y mi hermano está cansado','estoy cansada y mi hermano está cansado']])assert.equal(refineProfileLanguage(s,o,'en','es-MX',{gender:'feminine'},'local',true),w);
+});
+test('V8.2 local voseo preserves singular person and is not applied to literal or formal text',()=>{
+ const s='are you coming over tomorrow or do you wanna stay home?',o='¿vienes mañana o prefieres quedarte en casa?';
+ assert.equal(refineProfileLanguage(s,o,'en','es-AR',{},'local',true),'¿venís mañana o preferís quedarte en casa?');
+ assert.equal(refineProfileLanguage(s,o,'en','es-MX',{},'local',true),o);assert.equal(refineProfileLanguage(s,o,'en','es-AR',{},'literal',true),o);
+ assert.equal(refineProfileLanguage('sir, do you want to come?','¿quiere venir usted?','en','es-AR',{},'local',true),'¿quiere venir usted?');
+ assert.equal(refineProfileLanguage('do you want to go?','¿tú quieres ir?','en','es-AR',{},'local',true),'¿vos querés ir?');
+});
+test('V8.2 applies configured matching local equivalents but never arbitrary unrelated entries',()=>{
+ const p={glossary:'Are you serious? = ¿Posta?\nWait a second = bancame un toque'};
+ assert.equal(refineProfileLanguage('Are you serious?','¿De verdad?','en','es-AR',p,'local',true),'¿Posta?');
+ assert.equal(refineProfileLanguage('Wait a second.','Espera un segundo.','en','es-AR',p,'local',true),'Bancame un toque.');
+ assert.equal(refineProfileLanguage('Are you serious?','¿De verdad?','en','es-AR',{glossary:'Are you serious? = te extraño'},'local',true),'¿De verdad?');
 });
